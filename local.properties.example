@@ -1,0 +1,7 @@
+# Salin file ini menjadi local.properties dan isi dengan kredensial Supabase Anda.
+# Jika SUPABASE_URL dibiarkan kosong, aplikasi Sakinah akan otomatis berjalan
+# dalam Mode Demo Lokal agar dapat langsung diuji di emulator Android.
+
+# sdk.dir=/opt/android-sdk
+SUPABASE_URL=
+SUPABASE_ANON_KEY=

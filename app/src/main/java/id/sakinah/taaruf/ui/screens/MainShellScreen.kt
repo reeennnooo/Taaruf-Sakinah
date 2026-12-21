@@ -1,0 +1,421 @@
+package id.sakinah.taaruf.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.sakinah.taaruf.domain.CompatibilityCalculator
+import id.sakinah.taaruf.ui.components.BlockConfirmDialog
+import id.sakinah.taaruf.ui.components.FullBiodataBottomSheet
+import id.sakinah.taaruf.ui.components.PrivateNotesBottomSheet
+import id.sakinah.taaruf.ui.components.ReportUserDialog
+import id.sakinah.taaruf.ui.components.UpgradeMembershipBottomSheet
+import id.sakinah.taaruf.ui.components.launchCustomTabUrl
+import id.sakinah.taaruf.ui.state.SakinahViewModel
+import id.sakinah.taaruf.ui.theme.SakinahBackground
+import id.sakinah.taaruf.ui.theme.SakinahRose
+import id.sakinah.taaruf.ui.theme.SakinahRoseSoft
+import id.sakinah.taaruf.ui.theme.SakinahSurface
+import id.sakinah.taaruf.ui.theme.SakinahTeal
+import id.sakinah.taaruf.ui.theme.SakinahTealDark
+import id.sakinah.taaruf.ui.theme.SakinahTealSoft
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SakinahRootScreen(viewModel: SakinahViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Panggil touch_last_active setiap aplikasi kembali aktif di layar (ON_RESUME)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.triggerImmediateHeartbeat()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Tampilkan pesan snackbar secara halus
+    LaunchedEffect(state.snackbarMessage) {
+        val msg = state.snackbarMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.consumeSnackbar()
+        }
+    }
+
+    // Buka halaman pembayaran Midtrans Snap via Chrome Custom Tabs
+    LaunchedEffect(state.pendingSnapUrl) {
+        val url = state.pendingSnapUrl
+        if (!url.isNullOrBlank()) {
+            launchCustomTabUrl(context, url)
+            viewModel.consumePendingSnapUrl()
+        }
+    }
+
+    if (state.isInitializing) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(SakinahBackground),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = SakinahRose)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Menyiapkan Sakinah...", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        return
+    }
+
+    val currentUser = state.currentUser
+    if (currentUser == null) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            containerColor = SakinahBackground
+        ) { padding ->
+            Box(modifier = Modifier.padding(padding)) {
+                AuthScreen(
+                    isDemoMode = state.isDemoMode,
+                    isLoading = state.authLoading,
+                    errorMessage = state.authError,
+                    onClearError = viewModel::clearAuthError,
+                    onSignIn = viewModel::signIn,
+                    onSignUp = viewModel::signUp,
+                    onSignInDemo = viewModel::signInDemo
+                )
+            }
+        }
+        return
+    }
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Jelajahi, 1 = Cocok, 2 = Profil Saya
+
+    val activeChatPartner = state.activeChatPartner
+    if (activeChatPartner != null) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ChatScreen(
+                me = currentUser,
+                partner = activeChatPartner,
+                messages = state.chatMessages,
+                isLoading = state.isChatLoading,
+                isSending = state.isSendingMessage,
+                onBack = viewModel::closeChat,
+                onSendMessage = viewModel::sendChatMessage,
+                onViewBiodata = { viewModel.openBiodataSheet(activeChatPartner, isMutualMatch = true) },
+                onReport = { viewModel.requestReportUser(activeChatPartner) },
+                onBlock = { viewModel.requestBlockUser(activeChatPartner) },
+                onOpenUpgrade = { viewModel.openUpgradeSheet() }
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 76.dp)
+            )
+        }
+    } else {
+        Scaffold(
+            containerColor = SakinahBackground,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SakinahSurface),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Sakinah",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SakinahRose,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (state.isDemoMode) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = SakinahTealSoft
+                                ) {
+                                    Text(
+                                        text = "Mode Demo",
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SakinahTealDark,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = SakinahSurface) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Rounded.Explore, contentDescription = "Jelajahi") },
+                        label = { Text("Jelajahi") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SakinahRose,
+                            selectedTextColor = SakinahRose,
+                            indicatorColor = SakinahRoseSoft
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = {
+                            selectedTab = 1
+                            viewModel.refreshMatches()
+                        },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (state.mutualMatches.isNotEmpty()) {
+                                        Badge(containerColor = SakinahRose, contentColor = Color.White) {
+                                            Text("${state.mutualMatches.size}")
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Favorite, contentDescription = "Cocok")
+                            }
+                        },
+                        label = { Text("Cocok") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SakinahRose,
+                            selectedTextColor = SakinahRose,
+                            indicatorColor = SakinahRoseSoft
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = {
+                            selectedTab = 2
+                            viewModel.refreshBlockedUsers()
+                        },
+                        icon = { Icon(Icons.Rounded.Person, contentDescription = "Profil Saya") },
+                        label = { Text("Profil Saya") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SakinahRose,
+                            selectedTextColor = SakinahRose,
+                            indicatorColor = SakinahRoseSoft
+                        )
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Box(modifier = Modifier.padding(innerPadding)) {
+                when (selectedTab) {
+                    0 -> ExploreScreen(
+                        state = state,
+                        onSearchQueryChange = viewModel::updateSearchQuery,
+                        onCitySelected = viewModel::updateSelectedCity,
+                        onMinAgeChange = viewModel::updateMinAge,
+                        onMaxAgeChange = viewModel::updateMaxAge,
+                        onSortOptionChange = viewModel::updateSortOption,
+                        onResetFilters = viewModel::resetExploreFilters,
+                        onRefresh = viewModel::refreshExplore,
+                        onSkip = viewModel::skipProfile,
+                        onUndo = viewModel::undoLastSkip,
+                        onLike = viewModel::likeProfile,
+                        onReport = viewModel::requestReportUser,
+                        onBlock = viewModel::requestBlockUser,
+                        onOpenUpgrade = { viewModel.openUpgradeSheet() }
+                    )
+                    1 -> MatchesScreen(
+                        state = state,
+                        onRefresh = viewModel::refreshMatches,
+                        onOpenChat = viewModel::openChat,
+                        onViewBiodata = viewModel::openBiodataSheet,
+                        onOpenPrivateNotes = viewModel::openPrivateNoteSheet,
+                        onCancelMatch = viewModel::cancelMatchOrLike
+                    )
+                    2 -> ProfileScreen(
+                        profile = currentUser,
+                        blockedUsers = state.blockedUsers,
+                        isSaving = state.isSavingProfile,
+                        onSaveProfile = viewModel::updateMyProfile,
+                        onUnblockUser = viewModel::unblockUser,
+                        onOpenUpgrade = { viewModel.openUpgradeSheet() },
+                        onShowMessage = viewModel::showMessage,
+                        onSignOut = viewModel::signOut
+                    )
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // DIALOG & BOTTOM SHEET GLOBAL
+    // -------------------------------------------------------------------------
+
+    // Pop-up Saling Cocok
+    state.mutualMatchPopup?.let { matchedProfile ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissMutualMatchPopup,
+            containerColor = SakinahSurface,
+            shape = RoundedCornerShape(20.dp),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = SakinahRose,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text("Alhamdulillah, Saling Cocok!", style = MaterialTheme.typography.titleLarge)
+            },
+            text = {
+                Text(
+                    text = "Anda dan ${matchedProfile.displayName(isMutualMatch = true)} sama-sama memilih untuk saling mengenal. Ruang obrolan ta'aruf kini telah terbuka.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.dismissMutualMatchPopup()
+                        selectedTab = 1
+                        viewModel.openChat(matchedProfile)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                ) {
+                    Text("Mulai Obrolan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissMutualMatchPopup) {
+                    Text("Nanti Saja")
+                }
+            }
+        )
+    }
+
+    // Sheet Biodata Lengkap
+    state.biodataSheetTarget?.let { (profile, isMutual) ->
+        val score = remember(currentUser, profile) {
+            CompatibilityCalculator.calculateScore(currentUser, profile)
+        }
+        FullBiodataBottomSheet(
+            profile = profile,
+            isMutualMatch = isMutual,
+            compatibilityScore = score,
+            onDismiss = viewModel::closeBiodataSheet,
+            onReport = {
+                viewModel.closeBiodataSheet()
+                viewModel.requestReportUser(profile)
+            },
+            onBlock = {
+                viewModel.closeBiodataSheet()
+                viewModel.requestBlockUser(profile)
+            }
+        )
+    }
+
+    // Laci Catatan Pribadi & 6 Tahap Ta'aruf
+    state.privateNoteTarget?.let { match ->
+        PrivateNotesBottomSheet(
+            match = match,
+            onDismiss = viewModel::closePrivateNoteSheet,
+            onSave = { stage, note ->
+                viewModel.savePrivateNote(match.profile.id, stage, note)
+            }
+        )
+    }
+
+    // Dialog Laporkan Peserta
+    state.reportTarget?.let { target ->
+        ReportUserDialog(
+            targetProfile = target,
+            onDismiss = viewModel::dismissReportDialog,
+            onSubmit = { reason, details ->
+                viewModel.submitReport(target, reason, details)
+            }
+        )
+    }
+
+    // Dialog Konfirmasi Blokir
+    state.blockTarget?.let { target ->
+        val isMutual = state.mutualMatches.any { it.profile.id == target.id }
+        BlockConfirmDialog(
+            targetProfile = target,
+            isMutualMatch = isMutual,
+            onDismiss = viewModel::dismissBlockDialog,
+            onConfirm = { viewModel.confirmBlockUser(target) }
+        )
+    }
+
+    // Bottom Sheet Upgrade Paket & Pembayaran Midtrans
+    if (state.showUpgradeSheet) {
+        UpgradeMembershipBottomSheet(
+            currentPlan = currentUser.planEnum,
+            upgradeReason = state.upgradeReason,
+            paymentOrders = state.paymentOrders,
+            isProcessing = state.isProcessingPayment,
+            isDemoMode = state.isDemoMode,
+            onDismiss = viewModel::closeUpgradeSheet,
+            onSelectPlanToPay = viewModel::startMidtransPayment,
+            onCheckPaymentStatus = viewModel::checkPaymentStatus,
+            onReopenSnapUrl = { url -> launchCustomTabUrl(context, url) }
+        )
+    }
+}

@@ -1,0 +1,102 @@
+# Sakinah — Aplikasi Android Ta'aruf & Biro Jodoh Islami
+
+**Sakinah** adalah aplikasi Android native (Kotlin, Jetpack Compose, Material 3, MVVM + Repository) yang dirancang dengan bahasa Indonesia yang sopan, hangat, dan rapi untuk mendampingi ikhtiar ta'aruf Islami multi-user. Aplikasi terintegrasi dengan **Supabase** (Auth, PostgreSQL + RLS + Trigger, Realtime, Edge Functions) dan pembayaran **Midtrans** (QRIS & Virtual Account via Chrome Custom Tabs).
+
+---
+
+## Ringkasan Fitur
+
+1. **Autentikasi & Status Aktivitas Real-Time**
+   - Masuk & Daftar (Email, Kata Sandi, Nama Panggilan, Ikhwan/Akhwat, Usia 15–60, Kota Domisili).
+   - Heartbeat otomatis ke RPC `touch_last_active()` saat aplikasi dibuka dan setiap 2 menit sekali.
+   - Status *"Baru saja aktif"* / *"Aktif X menit lalu"* (titik hijau jika ≤ 15 menit) atau *"Terakhir dilihat X jam/hari lalu"* tepat di bawah nama peserta.
+
+2. **Tab Jelajahi (Explore)**
+   - Strip kuota paket aktif di bagian atas beserta tombol **Upgrade Paket**.
+   - Pencarian kata kunci menyeluruh (nama, kota, profesi, minat, serta seluruh isi 4 bagian biodata & tanya-jawab).
+   - Filter dropdown **47 kota besar di Indonesia** (Ambon hingga Yogyakarta + Semua Kota), rentang usia **15–60 tahun** (auto-sinkron agar Usia Minimal tidak melebihi Usia Maksimal), serta urutan (*Aktivitas Terbaru*, *Paling Cocok*, *Terbaru Daftar*).
+   - Penyaringan lawan jenis otomatis, lencana **Terverifikasi**, persentase kecocokan, 4 bagian biodata terstruktur yang dapat dilipat/dibuka (diawali *Ciri Fisik & Karakter Diri*), tombol **Lewati**, **Kembali (Undo)**, **Suka**, serta moderasi **Laporkan** & **Blokir**.
+
+3. **Tab Cocok, Chat Real-Time & Catatan Pribadi**
+   - Memisahkan daftar **Saling Cocok** dan **Menunggu Balasan**.
+   - Tombol **Lihat Biodata Lengkap**, **Batal**, dan laci **Catatan Pribadi & Tahap Ta'aruf** (6 tahap: *Perkenalan, Tukar CV, Musyawarah Keluarga, Nadzor, Khitbah, Siap Akad* + catatan istikharah pribadi yang dilindungi RLS khusus pemilik).
+   - Ruang **Obrolan Real-Time** (Supabase Realtime) yang hanya terbuka saat saling cocok, lengkap dengan sisa kuota pesan, Lihat Biodata, Lapor, dan Blokir.
+
+4. **Tab Profil Saya & CV Ta'aruf**
+   - Formulir lengkap untuk mengisi/mengedit seluruh 4 bagian biodata.
+   - Pengaturan privasi: *"Sembunyikan nama lengkap sebelum saling cocok"* (tampil inisial saja hingga cocok) dan *"Tampilkan profil saya di daftar Jelajahi"*.
+   - Daftar akun yang diblokir dengan tombol **Buka Blokir**.
+   - **Salin & Bagikan CV Ta'aruf** (salin teks rapi, bagikan via Android Share Sheet ke wali/keluarga, atau simpan sebagai file `.txt`).
+
+5. **3 Paket Keanggotaan & Pembayaran Midtrans (QRIS / VA)**
+   - **Paket Gratis (Rp 0)**: maks. 2 pilihan calon & 2 pesan/calon.
+   - **Daftar Member (Rp 200.000)**: maks. 5 pilihan calon & 10 pesan/calon.
+   - **Daftar VIP (Rp 500.000)**: pilihan calon & obrolan tanpa batas.
+   - Pembayaran melalui Edge Function `create-midtrans-payment` → Chrome Custom Tabs (Midtrans Snap QRIS/VA), verifikasi otomatis melalui `midtrans-webhook`, riwayat `payment_orders`, serta tombol **Cek Status Bayar**.
+
+---
+
+## Panduan Konfigurasi Supabase & Midtrans
+
+### 1. Menyiapkan Database Supabase
+1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).
+2. Buka menu **SQL Editor**, salin seluruh isi berkas [`supabase/sakinah-schema.sql`](supabase/sakinah-schema.sql), lalu klik **Run**.
+3. Skrip tersebut otomatis membuat 7 tabel (`profiles`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`), mengaktifkan **RLS**, membuat trigger keamanan server (proteksi `plan_tier`/`is_verified`, kuota pilihan & pesan, pemblokiran), RPC `touch_last_active()` dan `get_my_blocked_users()`, serta mengaktifkan **Supabase Realtime** untuk tabel `messages`.
+
+### 2. Deploy Edge Functions & Kredensial Midtrans
+1. Dapatkan **Server Key** dari [Midtrans Dashboard](https://dashboard.midtrans.com/) (Sandbox atau Production).
+2. Pasang Supabase CLI lalu hubungkan ke proyek Anda:
+   ```bash
+   supabase login
+   supabase link --project-ref <PROJECT_REF_ANDA>
+   ```
+3. Atur environment secrets pada Supabase Edge Functions:
+   ```bash
+   supabase secrets set \
+     MIDTRANS_SERVER_KEY="SB-Mid-server-xxxxxxxxxxxx" \
+     MIDTRANS_IS_PRODUCTION="false"
+   ```
+   *(Ubah `MIDTRANS_IS_PRODUCTION="true"` dan gunakan Production Server Key saat siap rilis.)*
+4. Deploy kedua Edge Functions:
+   ```bash
+   supabase functions deploy create-midtrans-payment
+   supabase functions deploy midtrans-webhook --no-verify-jwt
+   ```
+5. Pada **Midtrans Dashboard → Settings → Configuration → Payment Notification URL**, masukkan URL webhook:
+   ```
+   https://<PROJECT_REF_ANDA>.supabase.co/functions/v1/midtrans-webhook
+   ```
+
+### 3. Mengisi Kredensial di Proyek Android (`local.properties`)
+Salin [`local.properties.example`](local.properties.example) menjadi `local.properties` di direktori root proyek, lalu isi kredensial proyek Supabase Anda:
+
+```properties
+sdk.dir=/path/ke/Android/Sdk
+SUPABASE_URL=https://<PROJECT_REF_ANDA>.supabase.co
+SUPABASE_ANON_KEY=<SUPABASE_ANON_KEY_ANDA>
+```
+
+> **Mode Demo Lokal**: Jika `SUPABASE_URL` atau `SUPABASE_ANON_KEY` dibiarkan kosong, aplikasi otomatis berjalan dalam **Mode Demo Lokal** lengkap dengan profil contoh Ikhwan & Akhwat, fitur cocok, obrolan, catatan pribadi, serta simulasi upgrade paket Midtrans agar aplikasi langsung bisa dibuka dan diuji di emulator Android.
+
+---
+
+## Build APK Otomatis via GitHub Actions
+
+Repositori ini dilengkapi workflow [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) yang otomatis menjalankan unit test dan membangun APK debug setiap kali ada `push` ke branch `main` (atau bisa dijalankan manual lewat tombol **Run workflow** di tab **Actions**).
+
+- **Mengunduh APK**: Buka tab **Actions → Build Sakinah Android APK → pilih run terbaru → Artifacts → `sakinah-debug-apk`**.
+- **Menghubungkan ke Supabase dari GitHub Actions (Opsional)**: Tambahkan Repository Secrets `SUPABASE_URL` dan `SUPABASE_ANON_KEY` di **Settings → Secrets and variables → Actions**. Jika dibiarkan kosong, APK tetap terbangun dalam **Mode Demo Lokal**.
+
+---
+
+## Menjalankan & Memvalidasi Build Lokal
+
+```bash
+# Jalankan unit test
+./gradlew testDebugUnitTest
+
+# Bangun APK debug
+./gradlew assembleDebug
+```
+
+Hasil APK debug akan tersedia di `app/build/outputs/apk/debug/app-debug.apk`.

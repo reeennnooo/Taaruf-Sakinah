@@ -1,0 +1,896 @@
+package id.sakinah.taaruf.ui.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.ExploreSortOption
+import id.sakinah.taaruf.data.model.Gender
+import id.sakinah.taaruf.data.model.MatchSummary
+import id.sakinah.taaruf.data.model.MessageRecord
+import id.sakinah.taaruf.data.model.PaymentOrder
+import id.sakinah.taaruf.data.model.PlanTier
+import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.ProfileUpdatePayload
+import id.sakinah.taaruf.data.model.QuotaExceededException
+import id.sakinah.taaruf.data.model.SakinahConstants
+import id.sakinah.taaruf.data.model.SignUpInput
+import id.sakinah.taaruf.data.repository.SakinahRepository
+import id.sakinah.taaruf.domain.ActivityStatusFormatter
+import id.sakinah.taaruf.domain.CompatibilityCalculator
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class SakinahUiState(
+    val isInitializing: Boolean = true,
+    val isDemoMode: Boolean = false,
+    val currentUser: Profile? = null,
+    val authLoading: Boolean = false,
+    val authError: String? = null,
+
+    // Jelajahi (Explore)
+    val isExploreLoading: Boolean = false,
+    val rawCandidates: List<Profile> = emptyList(),
+    val skippedProfileIds: List<String> = emptyList(),
+    val searchQuery: String = "",
+    val selectedCity: String = SakinahConstants.ALL_CITIES_OPTION,
+    val minAge: Int = SakinahConstants.MIN_AGE,
+    val maxAge: Int = SakinahConstants.MAX_AGE,
+    val sortOption: ExploreSortOption = ExploreSortOption.LAST_ACTIVE,
+    val outgoingLikeCount: Int = 0,
+    val mutualMatchPopup: Profile? = null,
+
+    // Cocok & Menunggu Balasan
+    val isMatchesLoading: Boolean = false,
+    val matches: List<MatchSummary> = emptyList(),
+
+    // Ruang Obrolan Real-Time
+    val activeChatPartner: Profile? = null,
+    val chatMessages: List<MessageRecord> = emptyList(),
+    val isChatLoading: Boolean = false,
+    val isSendingMessage: Boolean = false,
+
+    // Profil Saya & Moderasi
+    val isSavingProfile: Boolean = false,
+    val blockedUsers: List<BlockedUserSummary> = emptyList(),
+
+    // Paket Keanggotaan & Pembayaran Midtrans
+    val showUpgradeSheet: Boolean = false,
+    val upgradeReason: String? = null,
+    val paymentOrders: List<PaymentOrder> = emptyList(),
+    val isProcessingPayment: Boolean = false,
+    val pendingSnapUrl: String? = null,
+
+    // Dialog / Bottom Sheet Bersama
+    val biodataSheetTarget: Pair<Profile, Boolean>? = null, // Pair(profile, isMutualMatch)
+    val privateNoteTarget: MatchSummary? = null,
+    val reportTarget: Profile? = null,
+    val blockTarget: Profile? = null,
+    val snackbarMessage: String? = null
+) {
+    val mutualMatches: List<MatchSummary>
+        get() = matches.filter { it.isMutual }
+
+    val pendingMatches: List<MatchSummary>
+        get() = matches.filter { !it.isMutual }
+
+    val filteredExploreCandidates: List<Profile>
+        get() {
+            val me = currentUser ?: return emptyList()
+            val skippedSet = skippedProfileIds.toSet()
+            val query = searchQuery.trim().lowercase()
+
+            val filtered = rawCandidates.filter { candidate ->
+                candidate.id !in skippedSet &&
+                    candidate.genderEnum != me.genderEnum &&
+                    candidate.age in minAge..maxAge &&
+                    (selectedCity == SakinahConstants.ALL_CITIES_OPTION ||
+                        candidate.city.equals(selectedCity, ignoreCase = true)) &&
+                    (query.isEmpty() || candidate.searchableCorpus(isMutualMatch = false).contains(query))
+            }
+
+            return when (sortOption) {
+                ExploreSortOption.LAST_ACTIVE -> filtered.sortedByDescending {
+                    ActivityStatusFormatter.parseEpochMillis(it.lastActiveAt)
+                }
+                ExploreSortOption.MOST_COMPATIBLE -> filtered.sortedByDescending {
+                    CompatibilityCalculator.calculateScore(me, it)
+                }
+                ExploreSortOption.NEWEST -> filtered.sortedByDescending {
+                    ActivityStatusFormatter.parseEpochMillis(it.createdAt)
+                }
+            }
+        }
+
+    val canUndoSkip: Boolean
+        get() = skippedProfileIds.isNotEmpty()
+}
+
+class SakinahViewModel(
+    private val repository: SakinahRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        SakinahUiState(isDemoMode = repository.isDemoMode)
+    )
+    val uiState: StateFlow<SakinahUiState> = _uiState.asStateFlow()
+
+    private var heartbeatJob: Job? = null
+    private var chatObserverJob: Job? = null
+
+    init {
+        checkExistingSession()
+    }
+
+    private fun checkExistingSession() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInitializing = true) }
+            runCatching { repository.getCurrentProfile() }
+                .onSuccess { profile ->
+                    _uiState.update { it.copy(currentUser = profile, isInitializing = false) }
+                    if (profile != null) {
+                        onAuthenticatedSessionStarted()
+                    }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(currentUser = null, isInitializing = false) }
+                }
+        }
+    }
+
+    private fun onAuthenticatedSessionStarted() {
+        startActivityHeartbeat()
+        refreshAllData()
+    }
+
+    /**
+     * Memanggil RPC `touch_last_active()` segera setelah masuk dan berkala setiap 2 menit.
+     */
+    private fun startActivityHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = viewModelScope.launch {
+            while (isActive && _uiState.value.currentUser != null) {
+                runCatching { repository.touchLastActive() }
+                delay(120_000L)
+            }
+        }
+    }
+
+    fun triggerImmediateHeartbeat() {
+        if (_uiState.value.currentUser == null) return
+        viewModelScope.launch {
+            runCatching { repository.touchLastActive() }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // AUTENTIKASI
+    // -------------------------------------------------------------------------
+
+    fun signIn(email: String, password: String) {
+        if (email.isBlank() || password.isBlank()) {
+            _uiState.update { it.copy(authError = "Mohon isi email dan kata sandi Anda.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            runCatching { repository.signIn(email, password) }
+                .onSuccess { profile ->
+                    _uiState.update {
+                        it.copy(
+                            currentUser = profile,
+                            authLoading = false,
+                            authError = null,
+                            skippedProfileIds = emptyList(),
+                            snackbarMessage = "Assalamu'alaikum, ${profile.name}!"
+                        )
+                    }
+                    onAuthenticatedSessionStarted()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            authLoading = false,
+                            authError = friendlyError(err, "Gagal masuk. Periksa kembali email dan kata sandi Anda.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun signUp(
+        email: String,
+        password: String,
+        name: String,
+        gender: Gender,
+        age: Int,
+        city: String
+    ) {
+        when {
+            email.isBlank() || !email.contains("@") -> {
+                _uiState.update { it.copy(authError = "Mohon masukkan alamat email yang valid.") }
+                return
+            }
+            password.length < 6 -> {
+                _uiState.update { it.copy(authError = "Kata sandi minimal 6 karakter.") }
+                return
+            }
+            name.trim().length < 2 -> {
+                _uiState.update { it.copy(authError = "Nama panggilan minimal 2 karakter.") }
+                return
+            }
+            age !in SakinahConstants.MIN_AGE..SakinahConstants.MAX_AGE -> {
+                _uiState.update {
+                    it.copy(authError = "Usia peserta harus antara ${SakinahConstants.MIN_AGE} hingga ${SakinahConstants.MAX_AGE} tahun.")
+                }
+                return
+            }
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            runCatching {
+                repository.signUp(
+                    SignUpInput(
+                        email = email,
+                        password = password,
+                        name = name,
+                        gender = gender,
+                        age = age,
+                        city = city
+                    )
+                )
+            }.onSuccess { profile ->
+                _uiState.update {
+                    it.copy(
+                        currentUser = profile,
+                        authLoading = false,
+                        authError = null,
+                        skippedProfileIds = emptyList(),
+                        snackbarMessage = "Ahlan wa sahlan, ${profile.name}! Lengkapi biodata Anda di tab Profil Saya."
+                    )
+                }
+                onAuthenticatedSessionStarted()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authError = friendlyError(err, "Pendaftaran belum berhasil. Silakan coba kembali.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun signInDemo(gender: Gender) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            runCatching { repository.signInDemoAccount(gender.dbValue) }
+                .onSuccess { profile ->
+                    _uiState.update {
+                        it.copy(
+                            currentUser = profile,
+                            authLoading = false,
+                            authError = null,
+                            skippedProfileIds = emptyList(),
+                            snackbarMessage = "Masuk Mode Demo sebagai ${profile.name} (${profile.genderEnum.label})."
+                        )
+                    }
+                    onAuthenticatedSessionStarted()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(authLoading = false, authError = friendlyError(err, "Gagal masuk Mode Demo."))
+                    }
+                }
+        }
+    }
+
+    fun clearAuthError() {
+        _uiState.update { it.copy(authError = null) }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            heartbeatJob?.cancel()
+            chatObserverJob?.cancel()
+            runCatching { repository.signOut() }
+            _uiState.value = SakinahUiState(
+                isInitializing = false,
+                isDemoMode = repository.isDemoMode,
+                snackbarMessage = "Anda telah keluar dari akun Sakinah."
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // MUAT ULANG DATA UTAMA
+    // -------------------------------------------------------------------------
+
+    fun refreshAllData() {
+        refreshExplore()
+        refreshMatches()
+        refreshBlockedUsers()
+        refreshPaymentOrders()
+    }
+
+    fun refreshExplore() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExploreLoading = true) }
+            runCatching {
+                val me = repository.getCurrentProfile()
+                val candidates = repository.fetchExploreCandidates()
+                val likeCount = repository.getOutgoingLikeCount()
+                Triple(me, candidates, likeCount)
+            }.onSuccess { (me, candidates, likeCount) ->
+                _uiState.update {
+                    it.copy(
+                        currentUser = me ?: it.currentUser,
+                        rawCandidates = candidates,
+                        outgoingLikeCount = likeCount,
+                        isExploreLoading = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isExploreLoading = false,
+                        snackbarMessage = friendlyError(err, "Gagal memuat daftar calon peserta.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshMatches() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMatchesLoading = true) }
+            runCatching {
+                val matches = repository.fetchMatches()
+                val likeCount = repository.getOutgoingLikeCount()
+                matches to likeCount
+            }.onSuccess { (matches, likeCount) ->
+                _uiState.update {
+                    it.copy(
+                        matches = matches,
+                        outgoingLikeCount = likeCount,
+                        isMatchesLoading = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isMatchesLoading = false,
+                        snackbarMessage = friendlyError(err, "Gagal memuat daftar cocok.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshBlockedUsers() {
+        viewModelScope.launch {
+            runCatching { repository.fetchBlockedUsers() }
+                .onSuccess { list -> _uiState.update { it.copy(blockedUsers = list) } }
+        }
+    }
+
+    fun refreshPaymentOrders() {
+        viewModelScope.launch {
+            runCatching { repository.fetchPaymentOrders() }
+                .onSuccess { list -> _uiState.update { it.copy(paymentOrders = list) } }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // FILTER & AKSI JELAJAHI (EXPLORE)
+    // -------------------------------------------------------------------------
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun updateSelectedCity(city: String) {
+        _uiState.update { it.copy(selectedCity = city) }
+    }
+
+    fun updateMinAge(newMin: Int) {
+        val clamped = newMin.coerceIn(SakinahConstants.MIN_AGE, SakinahConstants.MAX_AGE)
+        _uiState.update { state ->
+            val syncedMax = if (state.maxAge < clamped) clamped else state.maxAge
+            state.copy(minAge = clamped, maxAge = syncedMax)
+        }
+    }
+
+    fun updateMaxAge(newMax: Int) {
+        val clamped = newMax.coerceIn(SakinahConstants.MIN_AGE, SakinahConstants.MAX_AGE)
+        _uiState.update { state ->
+            val syncedMin = if (state.minAge > clamped) clamped else state.minAge
+            state.copy(minAge = syncedMin, maxAge = clamped)
+        }
+    }
+
+    fun updateSortOption(option: ExploreSortOption) {
+        _uiState.update { it.copy(sortOption = option) }
+    }
+
+    fun resetExploreFilters() {
+        _uiState.update {
+            it.copy(
+                searchQuery = "",
+                selectedCity = SakinahConstants.ALL_CITIES_OPTION,
+                minAge = SakinahConstants.MIN_AGE,
+                maxAge = SakinahConstants.MAX_AGE,
+                sortOption = ExploreSortOption.LAST_ACTIVE,
+                skippedProfileIds = emptyList()
+            )
+        }
+    }
+
+    fun skipProfile(profile: Profile) {
+        _uiState.update { state ->
+            if (profile.id in state.skippedProfileIds) state
+            else state.copy(skippedProfileIds = state.skippedProfileIds + profile.id)
+        }
+    }
+
+    fun undoLastSkip() {
+        _uiState.update { state ->
+            if (state.skippedProfileIds.isEmpty()) {
+                state.copy(snackbarMessage = "Belum ada profil yang dilewati.")
+            } else {
+                state.copy(
+                    skippedProfileIds = state.skippedProfileIds.dropLast(1),
+                    snackbarMessage = "Menampilkan kembali profil sebelumnya."
+                )
+            }
+        }
+    }
+
+    fun likeProfile(profile: Profile) {
+        viewModelScope.launch {
+            runCatching { repository.likeProfile(profile) }
+                .onSuccess { result ->
+                    _uiState.update { state ->
+                        state.copy(
+                            rawCandidates = state.rawCandidates.filterNot { it.id == profile.id },
+                            outgoingLikeCount = state.outgoingLikeCount + 1,
+                            mutualMatchPopup = if (result.isMutualMatch) profile else null,
+                            snackbarMessage = if (!result.isMutualMatch) {
+                                "Pilihan Anda untuk ${profile.displayName(false)} telah dikirim. Menunggu balasan."
+                            } else null
+                        )
+                    }
+                    refreshMatches()
+                }
+                .onFailure { err ->
+                    if (err is QuotaExceededException) {
+                        _uiState.update {
+                            it.copy(
+                                showUpgradeSheet = true,
+                                upgradeReason = err.message
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(snackbarMessage = friendlyError(err, "Belum dapat menyimpan pilihan calon."))
+                        }
+                    }
+                }
+        }
+    }
+
+    fun dismissMutualMatchPopup() {
+        _uiState.update { it.copy(mutualMatchPopup = null) }
+    }
+
+    // -------------------------------------------------------------------------
+    // COCOK, CATATAN PRIBADI & OBROLAN REAL-TIME
+    // -------------------------------------------------------------------------
+
+    fun cancelMatchOrLike(targetUserId: String) {
+        viewModelScope.launch {
+            runCatching { repository.cancelLike(targetUserId) }
+                .onSuccess {
+                    if (_uiState.value.activeChatPartner?.id == targetUserId) {
+                        closeChat()
+                    }
+                    _uiState.update {
+                        it.copy(snackbarMessage = "Pilihan ta'aruf telah dibatalkan.")
+                    }
+                    refreshExplore()
+                    refreshMatches()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(snackbarMessage = friendlyError(err, "Gagal membatalkan pilihan."))
+                    }
+                }
+        }
+    }
+
+    fun openPrivateNoteSheet(match: MatchSummary) {
+        _uiState.update { it.copy(privateNoteTarget = match) }
+    }
+
+    fun closePrivateNoteSheet() {
+        _uiState.update { it.copy(privateNoteTarget = null) }
+    }
+
+    fun savePrivateNote(targetUserId: String, stage: String, note: String) {
+        viewModelScope.launch {
+            runCatching { repository.savePrivateNote(targetUserId, stage, note) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            privateNoteTarget = null,
+                            snackbarMessage = "Catatan pribadi & tahap ta'aruf tersimpan."
+                        )
+                    }
+                    refreshMatches()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(snackbarMessage = friendlyError(err, "Gagal menyimpan catatan pribadi."))
+                    }
+                }
+        }
+    }
+
+    fun openChat(partner: Profile) {
+        val isMutual = _uiState.value.mutualMatches.any { it.profile.id == partner.id }
+        if (!isMutual) {
+            _uiState.update {
+                it.copy(snackbarMessage = "Ruang obrolan hanya terbuka jika kedua belah pihak saling cocok.")
+            }
+            return
+        }
+
+        chatObserverJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeChatPartner = partner,
+                chatMessages = emptyList(),
+                isChatLoading = true
+            )
+        }
+
+        viewModelScope.launch {
+            runCatching { repository.fetchMessages(partner.id) }
+                .onSuccess { initial ->
+                    _uiState.update { it.copy(chatMessages = initial, isChatLoading = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isChatLoading = false,
+                            snackbarMessage = friendlyError(err, "Gagal memuat riwayat obrolan.")
+                        )
+                    }
+                }
+        }
+
+        chatObserverJob = viewModelScope.launch {
+            repository.observeMessages(partner.id)
+                .catch { /* Abaikan gangguan koneksi sesaat */ }
+                .collect { incoming ->
+                    _uiState.update { state ->
+                        val exists = state.chatMessages.any { it.id == incoming.id }
+                        if (exists) state
+                        else state.copy(chatMessages = state.chatMessages + incoming)
+                    }
+                }
+        }
+    }
+
+    fun closeChat() {
+        chatObserverJob?.cancel()
+        chatObserverJob = null
+        _uiState.update {
+            it.copy(
+                activeChatPartner = null,
+                chatMessages = emptyList(),
+                isChatLoading = false
+            )
+        }
+    }
+
+    fun sendChatMessage(text: String) {
+        val partner = _uiState.value.activeChatPartner ?: return
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSendingMessage = true) }
+            runCatching { repository.sendMessage(partner.id, trimmed) }
+                .onSuccess { sent ->
+                    _uiState.update { state ->
+                        val exists = state.chatMessages.any { it.id == sent.id }
+                        state.copy(
+                            chatMessages = if (exists) state.chatMessages else state.chatMessages + sent,
+                            isSendingMessage = false
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    if (err is QuotaExceededException) {
+                        _uiState.update {
+                            it.copy(
+                                isSendingMessage = false,
+                                showUpgradeSheet = true,
+                                upgradeReason = err.message
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSendingMessage = false,
+                                snackbarMessage = friendlyError(err, "Pesan belum berhasil dikirim.")
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PROFIL SAYA
+    // -------------------------------------------------------------------------
+
+    fun updateMyProfile(payload: ProfileUpdatePayload) {
+        if (payload.name.trim().length < 2) {
+            _uiState.update { it.copy(snackbarMessage = "Nama panggilan minimal 2 karakter.") }
+            return
+        }
+        if (payload.age !in SakinahConstants.MIN_AGE..SakinahConstants.MAX_AGE) {
+            _uiState.update {
+                it.copy(snackbarMessage = "Usia harus antara ${SakinahConstants.MIN_AGE}–${SakinahConstants.MAX_AGE} tahun.")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingProfile = true) }
+            runCatching { repository.updateMyProfile(payload) }
+                .onSuccess { updated ->
+                    _uiState.update {
+                        it.copy(
+                            currentUser = updated,
+                            isSavingProfile = false,
+                            snackbarMessage = "Biodata & pengaturan profil berhasil disimpan."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            snackbarMessage = friendlyError(err, "Gagal menyimpan perubahan profil.")
+                        )
+                    }
+                }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // MODERASI (LAPOR & BLOKIR)
+    // -------------------------------------------------------------------------
+
+    fun openBiodataSheet(profile: Profile, isMutualMatch: Boolean) {
+        _uiState.update { it.copy(biodataSheetTarget = profile to isMutualMatch) }
+    }
+
+    fun closeBiodataSheet() {
+        _uiState.update { it.copy(biodataSheetTarget = null) }
+    }
+
+    fun requestReportUser(profile: Profile) {
+        _uiState.update { it.copy(reportTarget = profile) }
+    }
+
+    fun dismissReportDialog() {
+        _uiState.update { it.copy(reportTarget = null) }
+    }
+
+    fun submitReport(profile: Profile, reason: String, details: String) {
+        viewModelScope.launch {
+            runCatching { repository.reportUser(profile.id, reason, details) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            reportTarget = null,
+                            snackbarMessage = "Laporan telah dikirim ke tim moderasi Sakinah. Jazakumullahu khairan."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            reportTarget = null,
+                            snackbarMessage = friendlyError(err, "Gagal mengirim laporan.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun requestBlockUser(profile: Profile) {
+        _uiState.update { it.copy(blockTarget = profile) }
+    }
+
+    fun dismissBlockDialog() {
+        _uiState.update { it.copy(blockTarget = null) }
+    }
+
+    fun confirmBlockUser(profile: Profile) {
+        viewModelScope.launch {
+            runCatching { repository.blockUser(profile.id) }
+                .onSuccess {
+                    if (_uiState.value.activeChatPartner?.id == profile.id) {
+                        closeChat()
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            blockTarget = null,
+                            biodataSheetTarget = null,
+                            rawCandidates = state.rawCandidates.filterNot { it.id == profile.id },
+                            matches = state.matches.filterNot { it.profile.id == profile.id },
+                            snackbarMessage = "Akun telah diblokir dan disembunyikan dari daftar Anda."
+                        )
+                    }
+                    refreshBlockedUsers()
+                    refreshExplore()
+                    refreshMatches()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            blockTarget = null,
+                            snackbarMessage = friendlyError(err, "Gagal memblokir akun.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun unblockUser(blockedId: String) {
+        viewModelScope.launch {
+            runCatching { repository.unblockUser(blockedId) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(snackbarMessage = "Blokir akun berhasil dibuka.")
+                    }
+                    refreshBlockedUsers()
+                    refreshExplore()
+                    refreshMatches()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(snackbarMessage = friendlyError(err, "Gagal membuka blokir."))
+                    }
+                }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PAKET KEANGGOTAAN & MIDTRANS
+    // -------------------------------------------------------------------------
+
+    fun openUpgradeSheet(reason: String? = null) {
+        _uiState.update { it.copy(showUpgradeSheet = true, upgradeReason = reason) }
+        refreshPaymentOrders()
+    }
+
+    fun closeUpgradeSheet() {
+        _uiState.update { it.copy(showUpgradeSheet = false, upgradeReason = null) }
+    }
+
+    fun startMidtransPayment(targetTier: PlanTier) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessingPayment = true) }
+            runCatching { repository.createMidtransPayment(targetTier) }
+                .onSuccess { response ->
+                    refreshPaymentOrders()
+                    _uiState.update {
+                        it.copy(
+                            isProcessingPayment = false,
+                            pendingSnapUrl = response.redirectUrl,
+                            snackbarMessage = if (repository.isDemoMode) {
+                                "Pesanan demo ${response.orderId} dibuat. Klik \"Cek Status Bayar\" untuk simulasi pelunasan."
+                            } else {
+                                "Tautan pembayaran Midtrans siap. Selesaikan lewat QRIS / Virtual Account."
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isProcessingPayment = false,
+                            snackbarMessage = friendlyError(err, "Gagal membuat pembayaran Midtrans.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun consumePendingSnapUrl() {
+        _uiState.update { it.copy(pendingSnapUrl = null) }
+    }
+
+    fun checkPaymentStatus(orderId: String? = null) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessingPayment = true) }
+            val previousTier = _uiState.value.currentUser?.planEnum
+            runCatching {
+                val updatedProfile = repository.checkPaymentStatus(orderId)
+                val orders = repository.fetchPaymentOrders()
+                updatedProfile to orders
+            }.onSuccess { (updatedProfile, orders) ->
+                val upgraded = previousTier != null && updatedProfile.planEnum.rank > previousTier.rank
+                _uiState.update {
+                    it.copy(
+                        currentUser = updatedProfile,
+                        paymentOrders = orders,
+                        isProcessingPayment = false,
+                        snackbarMessage = if (upgraded) {
+                            "Alhamdulillah! Paket Anda kini aktif sebagai ${updatedProfile.planEnum.title}."
+                        } else {
+                            "Status pembayaran telah diperbarui. Paket aktif: ${updatedProfile.planEnum.title}."
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isProcessingPayment = false,
+                        snackbarMessage = friendlyError(err, "Gagal memeriksa status pembayaran.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun showMessage(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun consumeSnackbar() {
+        _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    private fun friendlyError(throwable: Throwable, fallback: String): String {
+        val raw = throwable.message?.trim().orEmpty()
+        return when {
+            raw.isEmpty() -> fallback
+            raw.contains("Invalid login credentials", ignoreCase = true) ->
+                "Email atau kata sandi belum sesuai."
+            raw.contains("User already registered", ignoreCase = true) ->
+                "Email tersebut sudah terdaftar. Silakan masuk."
+            raw.contains("Unable to resolve host", ignoreCase = true) ->
+                "Koneksi internet tidak tersedia. Periksa jaringan Anda."
+            raw.length > 180 -> fallback
+            else -> raw
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        heartbeatJob?.cancel()
+        chatObserverJob?.cancel()
+    }
+
+    class Factory(private val repository: SakinahRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return SakinahViewModel(repository) as T
+        }
+    }
+}

@@ -1,0 +1,1046 @@
+package id.sakinah.taaruf.data.repository
+
+import id.sakinah.taaruf.data.model.BiodataMendalam
+import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.CiriKarakter
+import id.sakinah.taaruf.data.model.Gender
+import id.sakinah.taaruf.data.model.LikeActionResult
+import id.sakinah.taaruf.data.model.LikeRecord
+import id.sakinah.taaruf.data.model.MatchSummary
+import id.sakinah.taaruf.data.model.MessageRecord
+import id.sakinah.taaruf.data.model.MidtransPaymentResponse
+import id.sakinah.taaruf.data.model.PaymentOrder
+import id.sakinah.taaruf.data.model.PlanTier
+import id.sakinah.taaruf.data.model.PrivateNote
+import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.ProfileUpdatePayload
+import id.sakinah.taaruf.data.model.QaAgama
+import id.sakinah.taaruf.data.model.QaNikah
+import id.sakinah.taaruf.data.model.QuotaExceededException
+import id.sakinah.taaruf.data.model.QuotaKind
+import id.sakinah.taaruf.data.model.SignUpInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.datetime.Clock
+import java.util.UUID
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * Repository Mode Demo Lokal yang otomatis aktif jika SUPABASE_URL pada local.properties
+ * belum diisi, sehingga seluruh alur aplikasi Sakinah dapat dicoba langsung di emulator.
+ */
+class DemoSakinahRepository : SakinahRepository {
+
+    override val isDemoMode: Boolean = true
+
+    private var currentUserId: String? = null
+    private val credentials = mutableMapOf<String, Pair<String, String>>() // email -> (password, userId)
+    private val profiles = mutableMapOf<String, Profile>()
+    private val likes = mutableListOf<LikeRecord>()
+    private val messages = mutableListOf<MessageRecord>()
+    private val privateNotes = mutableMapOf<Pair<String, String>, PrivateNote>()
+    private val blocks = mutableMapOf<String, MutableList<Pair<String, String>>>() // blockerId -> list(blockedId, blockedAt)
+    private val paymentOrders = mutableMapOf<String, MutableList<PaymentOrder>>()
+    private val messageStream = MutableSharedFlow<MessageRecord>(extraBufferCapacity = 64)
+
+    init {
+        seedInitialData()
+    }
+
+    private fun nowIso(offsetMinutesAgo: Long = 0, offsetHoursAgo: Long = 0, offsetDaysAgo: Long = 0): String {
+        val instant = Clock.System.now() -
+            offsetMinutesAgo.minutes -
+            offsetHoursAgo.hours -
+            offsetDaysAgo.days
+        return instant.toString()
+    }
+
+    private fun seedInitialData() {
+        val ikhwanMeId = "demo-ikhwan-1"
+        val akhwatMeId = "demo-akhwat-1"
+
+        val akhwatMatchId = "demo-akhwat-2"
+        val akhwatExplore1 = "demo-akhwat-3"
+        val akhwatExplore2 = "demo-akhwat-4"
+        val akhwatExplore3 = "demo-akhwat-5"
+        val akhwatExplore4 = "demo-akhwat-6"
+
+        val ikhwanMatchId = "demo-ikhwan-2"
+        val ikhwanExplore1 = "demo-ikhwan-3"
+        val ikhwanExplore2 = "demo-ikhwan-4"
+
+        val demoProfiles = listOf(
+            Profile(
+                id = ikhwanMeId,
+                name = "Ahmad Fauzan",
+                gender = "ikhwan",
+                age = 27,
+                city = "Bandung",
+                job = "Insinyur Perangkat Lunak",
+                bio = "Berikhtiar membangun rumah tangga sakinah, mawaddah, warahmah dengan komunikasi hangat dan saling menguatkan dalam ketaatan.",
+                interests = listOf("Kajian Islam", "Tahsin & Tahfidz", "Membaca Buku", "Teknologi", "Olahraga Sunnah"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "173",
+                    beratKg = "68",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Pendek",
+                    jenisRambut = "Lurus",
+                    warnaKulit = "Sawo Matang",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Suka Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "1–3 Juz",
+                    hafalanMurojaah = "Juz 30",
+                    tilawahHarian = "1–4 halaman/hari",
+                    catatan = "Rutin mengikuti kelas tahsin pekanan di masjid sekitar rumah."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Menjaga shalat lima waktu berjamaah, shalat sunnah rawatib, dan puasa Senin-Kamis bila memungkinkan.",
+                    pendidikan = "S1 Teknik Informatika ITB, lulus 2021.",
+                    amalSosial = "Aktif sebagai relawan literasi masjid dan pengajar kelas coding gratis untuk remaja.",
+                    rencanaMasaDepan = "Membangun keluarga yang mencintai Al-Qur'an, mandiri secara finansial, dan bermanfaat bagi masyarakat."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah, mengutamakan tauhid yang lurus serta menjauhi syirik dan khurafat.",
+                    amalanIbadah = "Shalat wajib berjamaah, dzikir pagi petang, tilawah harian, sedekah rutin.",
+                    manhajPendekatan = "Mengikuti Al-Qur'an dan Sunnah sesuai pemahaman ulama mu'tabar dengan akhlak lembut dan bijak.",
+                    ustadzFavorit = "Ustadz Adi Hidayat, Ustadz Khalid Basalamah, Ustadz Salim A. Fillah.",
+                    kajianRutin = "Kajian tafsir Ahad pagi di Masjid Salman dan kajian fiqih keluarga pekanan.",
+                    ulamaRujukan = "Prof. Dr. Wahbah Az-Zuhaili, Syaikh Yusuf Al-Qaradawi, Buya Hamka."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "6–12 bulan ke depan (siap ta'aruf serius)",
+                    gambaranPasangan = "Lembut tutur katanya, menjaga ibadah, siap diajak berdiskusi dan bertumbuh bersama.",
+                    kriteriaUtama = "Berakhlak baik, berbakti kepada orang tua, dan memiliki visi pendidikan keluarga Islami.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Nafkah utama dari gaji tetap, pengelolaan keuangan transparan bersama istri dengan prinsip bebas riba.",
+                    rencanaTempatTinggal = "Mengontrak rumah sendiri di Bandung terlebih dahulu sambil menabung rumah syariah.",
+                    rencanaPeranPendidikanAnak = "Ayah dan ibu berkolaborasi sebagai teladan utama, menanamkan adab dan kecintaan Al-Qur'an sejak dini."
+                ),
+                lastActiveAt = nowIso(offsetMinutesAgo = 1),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "free",
+                createdAt = nowIso(offsetDaysAgo = 10)
+            ),
+            Profile(
+                id = akhwatMeId,
+                name = "Aisyah Rahmadani",
+                gender = "akhwat",
+                age = 25,
+                city = "Bandung",
+                job = "Apoteker Klinis",
+                bio = "Mencari pendamping hidup yang tenang, bertanggung jawab, dan bersemangat menuntut ilmu agama bersama.",
+                interests = listOf("Kajian Islam", "Memasak", "Membaca Buku", "Kegiatan Sosial", "Tahsin & Tahfidz"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "159",
+                    beratKg = "52",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Panjang",
+                    jenisRambut = "Lurus",
+                    warnaKulit = "Kuning",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Suka Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "4–10 Juz",
+                    hafalanMurojaah = "1–3 Juz",
+                    tilawahHarian = "½ Juz/hari",
+                    catatan = "Alhamdulillah rutin murojaah ba'da Subuh bersama halaqah muslimah."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Menjaga shalat awal waktu, berhijab syar'i, dzikir pagi-petang, serta tilawah harian.",
+                    pendidikan = "S1 Farmasi & Profesi Apoteker Universitas Padjadjaran.",
+                    amalSosial = "Relawan edukasi kesehatan ibu dan anak di komunitas muslimah Bandung.",
+                    rencanaMasaDepan = "Membina keluarga yang hangat, harmonis, dan melahirkan generasi penghafal Al-Qur'an."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah, berpegang teguh pada Al-Qur'an dan Sunnah.",
+                    amalanIbadah = "Shalat fardhu tepat waktu, shalat dhuha, tilawah ½ juz per hari, kajian rutin.",
+                    manhajPendekatan = "Seimbang antara ilmu dan akhlak, mengedepankan kelembutan dan ukhuwah.",
+                    ustadzFavorit = "Ustadz Adi Hidayat, Ustadzah Oki Setiana Dewi, Ustadz Oemar Mita.",
+                    kajianRutin = "Halaqah tahsin & tadabbur Al-Qur'an setiap Sabtu pagi.",
+                    ulamaRujukan = "Buya Hamka, Syaikh Ali Tantawi, Imam An-Nawawi."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "Dalam 1 tahun ini atas izin Allah",
+                    gambaranPasangan = "Imam keluarga yang penyabar, tegas dalam kebaikan, jujur, dan menghormati orang tua.",
+                    kriteriaUtama = "Menjaga shalat, berpenghasilan halal, siap bermusyawarah dengan lembut.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Menghargai ikhtiar nafkah suami, siap membantu pengelolaan anggaran rumah tangga secara amanah.",
+                    rencanaTempatTinggal = "Siap mengikuti domisili suami yang disepakati bersama keluarga.",
+                    rencanaPeranPendidikanAnak = "Fokus mendampingi tumbuh kembang anak, menanamkan aqidah dan adab sejak usia emas."
+                ),
+                lastActiveAt = nowIso(offsetMinutesAgo = 2),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "free",
+                createdAt = nowIso(offsetDaysAgo = 9)
+            ),
+            Profile(
+                id = akhwatMatchId,
+                name = "Nadia Khairunnisa",
+                gender = "akhwat",
+                age = 25,
+                city = "Bandung",
+                job = "Guru PAUD Islam",
+                bio = "Menyukai dunia pendidikan anak usia dini, kajian sirah nabawiyah, dan memasak untuk keluarga.",
+                interests = listOf("Pendidikan Anak", "Kajian Islam", "Memasak", "Tahsin & Tahfidz"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "160",
+                    beratKg = "53",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Panjang",
+                    jenisRambut = "Ikal",
+                    warnaKulit = "Sawo Matang",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Suka Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "4–10 Juz",
+                    hafalanMurojaah = "1–3 Juz",
+                    tilawahHarian = "½ Juz/hari",
+                    catatan = "Mengajar tahsin anak-anak di sore hari."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Berusaha istiqamah menjaga shalat tepat waktu, dhuha, dan puasa sunnah.",
+                    pendidikan = "S1 Pendidikan Guru PAUD UPI Bandung.",
+                    amalSosial = "Pengajar TPA gratis akhir pekan dan penggalang buku bacaan anak Islami.",
+                    rencanaMasaDepan = "Membangun madrasah pertama yang penuh kasih sayang di dalam rumah."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah yang menenangkan hati dan menguatkan amal.",
+                    amalanIbadah = "Shalat lima waktu, tilawah rutin, dzikir pagi petang, birrul walidain.",
+                    manhajPendekatan = "Berilmu sebelum beramal, mengutamakan adab dan kasih sayang.",
+                    ustadzFavorit = "Ustadz Salim A. Fillah, Ustadz Bendri Jaisyurrahman.",
+                    kajianRutin = "Kajian parenting Islami & tafsir juz 'amma setiap pekan.",
+                    ulamaRujukan = "Buya Hamka dan Imam Al-Ghazali dalam adab & tazkiyatun nafs."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "Tahun ini, insyaAllah setelah proses ta'aruf & restu orang tua",
+                    gambaranPasangan = "Suami yang hangat, penyayang, mau belajar bersama, dan bertanggung jawab.",
+                    kriteriaUtama = "Baik agamanya, tidak merokok, jujur, dan sayang kepada keluarga.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Hidup qana'ah sesuai rezeki halal, terbuka menabung bersama untuk pendidikan anak.",
+                    rencanaTempatTinggal = "Mandiri di rumah kontrakan atau rumah sendiri agar leluasa membangun ritme keluarga.",
+                    rencanaPeranPendidikanAnak = "Menjadikan rumah penuh kisah teladan Nabi dan kebiasaan membaca Al-Qur'an."
+                ),
+                lastActiveAt = nowIso(offsetMinutesAgo = 6),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "member",
+                createdAt = nowIso(offsetDaysAgo = 6)
+            ),
+            Profile(
+                id = akhwatExplore1,
+                name = "Hafshah Maulida",
+                gender = "akhwat",
+                age = 26,
+                city = "Yogyakarta",
+                job = "Desainer Grafis & Ilustrator Buku Anak",
+                bio = "Suka membaca buku sejarah Islam, berkarya lewat ilustrasi dakwah, dan mendalami tahsin Al-Qur'an.",
+                interests = listOf("Desain & Seni", "Membaca Buku", "Kajian Islam", "Tahsin & Tahfidz"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "158",
+                    beratKg = "50",
+                    bentukBadan = "Kurus",
+                    panjangRambut = "Sedang",
+                    jenisRambut = "Lurus",
+                    warnaKulit = "Putih",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Sedang",
+                    keadaanKomunikasi = "Sesekali"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "11–20 Juz",
+                    hafalanMurojaah = "4–10 Juz",
+                    tilawahHarian = "1 Juz/hari",
+                    catatan = "Alumni pesantren tahfidz, terus berikhtiar menjaga murojaah harian."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Menjaga shalat fardhu, tahajud bila diberi kemudahan, serta berpakaian syar'i.",
+                    pendidikan = "S1 Desain Komunikasi Visual ISI Yogyakarta.",
+                    amalSosial = "Membuat konten visual dakwah gratis untuk beberapa masjid dan lembaga zakat.",
+                    rencanaMasaDepan = "Mengembangkan penerbitan buku anak Islami dari rumah sambil mendampingi keluarga."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Tauhid yang murni sesuai Al-Qur'an dan Sunnah Nabi shallallahu 'alaihi wa sallam.",
+                    amalanIbadah = "Tilawah 1 juz/hari, shalat rawatib, puasa ayyamul bidh.",
+                    manhajPendekatan = "Berpegang pada dalil shahih dengan sikap santun kepada sesama muslim.",
+                    ustadzFavorit = "Ustadz Muhammad Nuzul Dzikri, Ustadz Firanda Andirja.",
+                    kajianRutin = "Kajian kitab Riyadhus Shalihin di Masjid Pogung dan kajian daring.",
+                    ulamaRujukan = "Syaikh Abdul Aziz bin Baz, Syaikh Muhammad bin Shalih Al-Utsaimin."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "3–6 bulan setelah saling mengenal melalui wali",
+                    gambaranPasangan = "Pemimpin rumah tangga yang lembut namun tegas dalam prinsip syariat.",
+                    kriteriaUtama = "Taat beribadah, menjaga pandangan & lisan, serta memiliki keseriusan menikah.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Mengedepankan keberkahan harta halal dan kesederhanaan.",
+                    rencanaTempatTinggal = "Fleksibel mengikuti tempat kerja suami di Pulau Jawa.",
+                    rencanaPeranPendidikanAnak = "Ingin mendidik anak dengan kurikulum fitrah, cinta masjid, dan hafalan Al-Qur'an."
+                ),
+                lastActiveAt = nowIso(offsetMinutesAgo = 1),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = true,
+                planTier = "vip",
+                createdAt = nowIso(offsetDaysAgo = 2)
+            ),
+            Profile(
+                id = akhwatExplore2,
+                name = "Zahra Salsabila",
+                gender = "akhwat",
+                age = 24,
+                city = "Jakarta",
+                job = "Analis Data Keuangan Syariah",
+                bio = "Bersemangat dalam literasi ekonomi syariah, senang diskusi bermakna, dan suka kuliner halal bersama keluarga.",
+                interests = listOf("Kewirausahaan", "Kuliner Halal", "Kajian Islam", "Membaca Buku", "Teknologi"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "163",
+                    beratKg = "56",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Panjang",
+                    jenisRambut = "Ikal",
+                    warnaKulit = "Sawo Matang",
+                    kondisiEmosional = "Biasa",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Banyak Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "Juz 30",
+                    hafalanMurojaah = "Juz 30",
+                    tilawahHarian = "1–4 halaman/hari",
+                    catatan = "Sedang mengikuti program tahsin intensif akhir pekan."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Menjaga kewajiban shalat lima waktu, zakat/infaq rutin, dan menjauhi transaksi riba.",
+                    pendidikan = "S1 Ekonomi Islam Universitas Indonesia.",
+                    amalSosial = "Relawan pemberdayaan UMKM halal untuk ibu rumah tangga.",
+                    rencanaMasaDepan = "Membangun usaha keluarga berbasis syariah dan berkontribusi dalam pendidikan."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah dengan semangat belajar sepanjang hayat.",
+                    amalanIbadah = "Shalat tepat waktu, sedekah subuh, tilawah sebelum bekerja.",
+                    manhajPendekatan = "Moderat, ilmiah, dan menghormati perbedaan khilafiyah fiqih yang mu'tabar.",
+                    ustadzFavorit = "Ustadz Erwandi Tarmizi, Ustadz Adi Hidayat.",
+                    kajianRutin = "Kajian fiqih muamalah bulanan dan kajian tafsir pekanan.",
+                    ulamaRujukan = "Dr. Erwandi Tarmizi, Prof. Dr. Wahbah Az-Zuhaili."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "Dalam 1 tahun ke depan",
+                    gambaranPasangan = "Komunikatif, jujur, visioner, dan mampu menjadi sahabat diskusi seumur hidup.",
+                    kriteriaUtama = "Bertanggung jawab, ramah terhadap keluarga, dan terbuka dalam komunikasi.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Perencanaan keuangan bebas riba, dana darurat, dan porsi sedekah teratur.",
+                    rencanaTempatTinggal = "Jabodetabek atau Bandung, terbuka berdiskusi.",
+                    rencanaPeranPendidikanAnak = "Menanamkan kemandirian, kejujuran, serta pembiasaan ibadah sejak kecil."
+                ),
+                lastActiveAt = nowIso(offsetMinutesAgo = 11),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "member",
+                createdAt = nowIso(offsetDaysAgo = 4)
+            ),
+            Profile(
+                id = akhwatExplore3,
+                name = "Fatimah Az-Zahra",
+                gender = "akhwat",
+                age = 28,
+                city = "Surabaya",
+                job = "Dokter Umum",
+                bio = "Menikmati pelayanan kesehatan bagi dhuafa, tenang dalam menghadapi masalah, dan siap membina rumah tangga penuh berkah.",
+                interests = listOf("Kegiatan Sosial", "Kajian Islam", "Membaca Buku", "Olahraga Sunnah"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "161",
+                    beratKg = "55",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Sedang",
+                    jenisRambut = "Lurus",
+                    warnaKulit = "Kuning",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Suka Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "1–3 Juz",
+                    hafalanMurojaah = "1–3 Juz",
+                    tilawahHarian = "1–4 halaman/hari",
+                    catatan = "Menjaga tilawah rutin setiap selesai shalat Subuh dan Maghrib."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Berusaha menjaga shalat tepat waktu meski bertugas di klinik, rutin berinfaq.",
+                    pendidikan = "Pendidikan Profesi Dokter Universitas Airlangga.",
+                    amalSosial = "Bakti sosial kesehatan gratis di desa binaan Jawa Timur.",
+                    rencanaMasaDepan = "Membuka klinik pratama ramah dhuafa bersama keluarga."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah.",
+                    amalanIbadah = "Shalat lima waktu, puasa sunnah, sedekah, dan dzikir harian.",
+                    manhajPendekatan = "Mengamalkan syariat dengan penuh kasih sayang dan adab.",
+                    ustadzFavorit = "Ustadz Syafiq Riza Basalamah, Ustadz Adi Hidayat.",
+                    kajianRutin = "Kajian muslimah pekanan di Masjid Al-Akbar Surabaya.",
+                    ulamaRujukan = "Syaikh Bin Baz dan ulama Ahlus Sunnah kontemporer."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "Secepatnya bila sudah mantap dan mendapat restu orang tua",
+                    gambaranPasangan = "Dewasa secara emosional, amanah, dan mendukung peran sosial yang syar'i.",
+                    kriteriaUtama = "Shalih, jujur, pekerja keras, dan penyayang.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Terbuka dan saling percaya dalam mengatur prioritas keluarga.",
+                    rencanaTempatTinggal = "Surabaya, Malang, atau kota besar lainnya atas kesepakatan bersama.",
+                    rencanaPeranPendidikanAnak = "Menyeimbangkan pendidikan agama yang kokoh dan kesehatan jasmani anak."
+                ),
+                lastActiveAt = nowIso(offsetHoursAgo = 3),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "free",
+                createdAt = nowIso(offsetDaysAgo = 1)
+            ),
+            Profile(
+                id = akhwatExplore4,
+                name = "Maryam Syifa",
+                gender = "akhwat",
+                age = 23,
+                city = "Makassar",
+                job = "Pengajar Tahfidz & Wirausaha Kuliner",
+                bio = "Hobi membuat kue tradisional halal dan membimbing santriwati menghafal Al-Qur'an.",
+                interests = listOf("Tahsin & Tahfidz", "Memasak", "Kuliner Halal", "Kewirausahaan"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "156",
+                    beratKg = "51",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Panjang",
+                    jenisRambut = "Keriting",
+                    warnaKulit = "Coklat",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Suka Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "30 Juz",
+                    hafalanMurojaah = "11–20 Juz",
+                    tilawahHarian = "> 1 Juz/hari",
+                    catatan = "Menjaga setoran murojaah bersama ustadzah setiap pekan."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Mengutamakan kedekatan dengan Al-Qur'an, menjaga shalat malam dan dhuha.",
+                    pendidikan = "S1 Ilmu Al-Qur'an dan Tafsir UIN Alauddin Makassar.",
+                    amalSosial = "Membina rumah tahfidz anak yatim di Makassar.",
+                    rencanaMasaDepan = "Membangun keluarga ahlul Qur'an yang sederhana dan penuh keberkahan."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah.",
+                    amalanIbadah = "Murojaah harian, shalat sunnah rawatib, puasa Senin-Kamis.",
+                    manhajPendekatan = "Menuntut ilmu dengan sanad guru yang jelas dan menjaga adab.",
+                    ustadzFavorit = "Ustadz Harman Tajang, Ustadz Adi Hidayat.",
+                    kajianRutin = "Majelis tafsir & fiqih wanita di Makassar.",
+                    ulamaRujukan = "Syaikh Ayman Suwaid (bidang tajwid), Buya Hamka."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "6–12 bulan ke depan",
+                    gambaranPasangan = "Suami yang cinta Al-Qur'an, ramah kepada orang tua, dan sabar membimbing.",
+                    kriteriaUtama = "Menjaga shalat berjamaah, bertanggung jawab, dan berakhlak lembut.",
+                    pandanganMonogamiPoligami = "Terbuka berdiskusi sesuai syariat & kesiapan",
+                    rencanaNafkahKeuangan = "Hidup sederhana penuh syukur dari usaha halal.",
+                    rencanaTempatTinggal = "Siap mendampingi suami di mana pun bertugas.",
+                    rencanaPeranPendidikanAnak = "Membiasakan suasana rumah dengan lantunan Al-Qur'an sejak dalam kandungan."
+                ),
+                lastActiveAt = nowIso(offsetDaysAgo = 1),
+                isVerified = false,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "free",
+                createdAt = nowIso(offsetDaysAgo = 5)
+            ),
+            Profile(
+                id = ikhwanMatchId,
+                name = "Muhammad Ridwan",
+                gender = "ikhwan",
+                age = 28,
+                city = "Bandung",
+                job = "Arsitek Masjid & Hunian Tropis",
+                bio = "Menyukai ketenangan, rapi dalam perencanaan, dan berikhtiar membangun keluarga Islami yang hangat.",
+                interests = listOf("Kajian Islam", "Desain & Seni", "Membaca Buku", "Kegiatan Sosial"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "175",
+                    beratKg = "70",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Pendek",
+                    jenisRambut = "Ikal",
+                    warnaKulit = "Sawo Matang",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Suka Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "1–3 Juz",
+                    hafalanMurojaah = "Juz 30",
+                    tilawahHarian = "1–4 halaman/hari",
+                    catatan = "Aktif tahsin pekanan bersama jamaah masjid."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Shalat berjamaah di masjid, kajian pekanan, dan berusaha konsisten dzikir pagi petang.",
+                    pendidikan = "S1 Arsitektur ITB.",
+                    amalSosial = "Membantu desain renovasi mushalla dan rumah tahfidz secara pro-bono.",
+                    rencanaMasaDepan = "Membina keluarga sakinah dan membangun biro arsitektur berkah."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah.",
+                    amalanIbadah = "Shalat lima waktu berjamaah, tilawah rutin, sedekah Jumat.",
+                    manhajPendekatan = "Berpegang pada Al-Qur'an & Sunnah dengan hikmah dan kelembutan.",
+                    ustadzFavorit = "Ustadz Salim A. Fillah, Ustadz Adi Hidayat.",
+                    kajianRutin = "Kajian Ahad pagi dan majelis tafsir tematik.",
+                    ulamaRujukan = "Buya Hamka, Syaikh Wahbah Az-Zuhaili."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "Dalam 6–9 bulan ke depan",
+                    gambaranPasangan = "Istri yang teduh, penyayang, dan mau tumbuh bersama dalam ketaatan.",
+                    kriteriaUtama = "Shalihah, berbakti pada orang tua, dan komunikatif.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Komitmen penuh menafkahi keluarga dari pekerjaan halal bebas riba.",
+                    rencanaTempatTinggal = "Hunian mandiri di kawasan Bandung Timur.",
+                    rencanaPeranPendidikanAnak = "Mendidik anak dengan keteladanan langsung, kasih sayang, dan adab Qur'ani."
+                ),
+                lastActiveAt = nowIso(offsetMinutesAgo = 4),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "member",
+                createdAt = nowIso(offsetDaysAgo = 7)
+            ),
+            Profile(
+                id = ikhwanExplore1,
+                name = "Salman Al-Farisi",
+                gender = "ikhwan",
+                age = 29,
+                city = "Jakarta",
+                job = "Dosen & Peneliti Energi Terbarukan",
+                bio = "Menikmati dunia pendidikan, diskusi ilmiah, dan olahraga memanah setiap akhir pekan.",
+                interests = listOf("Membaca Buku", "Olahraga Sunnah", "Kajian Islam", "Teknologi"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "172",
+                    beratKg = "67",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Pendek",
+                    jenisRambut = "Lurus",
+                    warnaKulit = "Kuning",
+                    kondisiEmosional = "Penyabar",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Sesekali"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Baik",
+                    hafalanDisetorkan = "4–10 Juz",
+                    hafalanMurojaah = "1–3 Juz",
+                    tilawahHarian = "½ Juz/hari",
+                    catatan = "Menjaga tilawah setiap pagi sebelum mengajar."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Shalat berjamaah, qiyamul lail sepekan beberapa kali, dan infaq rutin.",
+                    pendidikan = "S2 Teknik Elektro Universitas Indonesia.",
+                    amalSosial = "Pembina beasiswa mahasiswa berprestasi kurang mampu.",
+                    rencanaMasaDepan = "Melanjutkan doktoral dan membangun keluarga pembelajar yang harmonis."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah.",
+                    amalanIbadah = "Shalat fardhu berjamaah, rawatib, tilawah harian.",
+                    manhajPendekatan = "Ilmiah, santun, dan menjauhi perdebatan yang memecah belah.",
+                    ustadzFavorit = "Ustadz Muhammad Nuzul Dzikri, Ustadz Khalid Basalamah.",
+                    kajianRutin = "Kajian kitab adab penuntut ilmu setiap Sabtu.",
+                    ulamaRujukan = "Syaikh Muhammad bin Shalih Al-Utsaimin, Imam An-Nawawi."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "Tahun ini, insyaAllah",
+                    gambaranPasangan = "Pendamping yang ramah, terbuka belajar bersama, dan mencintai ilmu.",
+                    kriteriaUtama = "Menjaga agama dan kehormatan, lembut dalam berbicara.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Pengelolaan keuangan transparan dan bebas riba.",
+                    rencanaTempatTinggal = "Depok / Jakarta Selatan.",
+                    rencanaPeranPendidikanAnak = "Menumbuhkan rasa ingin tahu dan kecintaan pada Al-Qur'an."
+                ),
+                lastActiveAt = nowIso(offsetMinutesAgo = 9),
+                isVerified = true,
+                isActive = true,
+                hideFullNameUntilMatch = true,
+                planTier = "vip",
+                createdAt = nowIso(offsetDaysAgo = 3)
+            ),
+            Profile(
+                id = ikhwanExplore2,
+                name = "Rizky Hidayatullah",
+                gender = "ikhwan",
+                age = 26,
+                city = "Yogyakarta",
+                job = "Pengusaha Kopi & Kuliner Halal",
+                bio = "Senang berwirausaha halal, silaturahim, dan aktif di kegiatan sosial masjid.",
+                interests = listOf("Kewirausahaan", "Kuliner Halal", "Kegiatan Sosial", "Traveling Syar'i"),
+                ciriKarakter = CiriKarakter(
+                    tinggiCm = "170",
+                    beratKg = "66",
+                    bentukBadan = "Sedang",
+                    panjangRambut = "Sedang",
+                    jenisRambut = "Ikal",
+                    warnaKulit = "Sawo Matang",
+                    kondisiEmosional = "Biasa",
+                    keadaanSemangat = "Aktif",
+                    keadaanKomunikasi = "Banyak Ngobrol"
+                ),
+                quranDetail = id.sakinah.taaruf.data.model.QuranDetail(
+                    kemampuanBaca = "Sedang",
+                    hafalanDisetorkan = "Juz 30",
+                    hafalanMurojaah = "Juz 30",
+                    tilawahHarian = "1–4 halaman/hari",
+                    catatan = "Sedang rutin memperbaiki makhraj di kelas tahsin."
+                ),
+                biodata = BiodataMendalam(
+                    agamaIbadah = "Berusaha istiqamah shalat berjamaah dan memperbanyak sedekah.",
+                    pendidikan = "S1 Manajemen UGM.",
+                    amalSosial = "Program Jumat Berkah berbagi makan siang untuk pekerja harian.",
+                    rencanaMasaDepan = "Membuka lebih banyak lapangan kerja halal dan membina keluarga harmonis."
+                ),
+                qaAgama = QaAgama(
+                    prinsipAqidah = "Ahlus Sunnah wal Jama'ah.",
+                    amalanIbadah = "Shalat lima waktu, shalat dhuha, sedekah Jumat.",
+                    manhajPendekatan = "Belajar dari guru yang amanah dan mengutamakan adab bermuamalah.",
+                    ustadzFavorit = "Ustadz Salim A. Fillah, Ustadz Erwandi Tarmizi.",
+                    kajianRutin = "Kajian pengusaha muslim setiap pekan di Yogyakarta.",
+                    ulamaRujukan = "Buya Hamka, Dr. Erwandi Tarmizi."
+                ),
+                qaNikah = QaNikah(
+                    targetWaktuMenikah = "6–12 bulan ke depan",
+                    gambaranPasangan = "Ceria, supportif, dan menghargai perjuangan membangun keluarga.",
+                    kriteriaUtama = "Berakhlak baik, jujur, dan siap berkomunikasi terbuka.",
+                    pandanganMonogamiPoligami = "Mengutamakan monogami",
+                    rencanaNafkahKeuangan = "Memisahkan keuangan usaha dan rumah tangga dengan rapi.",
+                    rencanaTempatTinggal = "Yogyakarta.",
+                    rencanaPeranPendidikanAnak = "Menanamkan jiwa tangguh, mandiri, dan cinta ibadah."
+                ),
+                lastActiveAt = nowIso(offsetHoursAgo = 5),
+                isVerified = false,
+                isActive = true,
+                hideFullNameUntilMatch = false,
+                planTier = "free",
+                createdAt = nowIso(offsetDaysAgo = 1)
+            )
+        )
+
+        demoProfiles.forEach { profiles[it.id] = it }
+
+        credentials["ikhwan@sakinah.id"] = "sakinah123" to ikhwanMeId
+        credentials["akhwat@sakinah.id"] = "sakinah123" to akhwatMeId
+
+        // Saling cocok awal untuk akun contoh agar tab Cocok & Obrolan bisa langsung dicoba
+        likes.add(LikeRecord("like-1", ikhwanMeId, akhwatMatchId, nowIso(offsetHoursAgo = 6)))
+        likes.add(LikeRecord("like-2", akhwatMatchId, ikhwanMeId, nowIso(offsetHoursAgo = 5)))
+
+        likes.add(LikeRecord("like-3", akhwatMeId, ikhwanMatchId, nowIso(offsetHoursAgo = 4)))
+        likes.add(LikeRecord("like-4", ikhwanMatchId, akhwatMeId, nowIso(offsetHoursAgo = 3)))
+
+        // Calon lain yang sudah menyukai akun contoh sehingga saat user klik "Suka" bisa merasakan Saling Cocok!
+        likes.add(LikeRecord("like-5", akhwatExplore1, ikhwanMeId, nowIso(offsetHoursAgo = 2)))
+        likes.add(LikeRecord("like-6", ikhwanExplore1, akhwatMeId, nowIso(offsetHoursAgo = 2)))
+
+        // Pesan pembuka sopan pada ruang obrolan demo
+        messages.add(
+            MessageRecord(
+                id = "msg-1",
+                senderId = akhwatMatchId,
+                receiverId = ikhwanMeId,
+                content = "Assalamu'alaikum warahmatullahi wabarakatuh. Alhamdulillah kita saling cocok. Semoga Allah mudahkan ikhtiar ta'aruf kita dengan penuh adab.",
+                createdAt = nowIso(offsetMinutesAgo = 25)
+            )
+        )
+        messages.add(
+            MessageRecord(
+                id = "msg-2",
+                senderId = ikhwanMatchId,
+                receiverId = akhwatMeId,
+                content = "Assalamu'alaikum warahmatullahi wabarakatuh. Terima kasih sudah berkenan memulai ta'aruf. Jika berkenan, kita bisa saling mendiskusikan visi keluarga terlebih dahulu.",
+                createdAt = nowIso(offsetMinutesAgo = 18)
+            )
+        )
+
+        privateNotes[ikhwanMeId to akhwatMatchId] = PrivateNote(
+            id = "note-1",
+            ownerId = ikhwanMeId,
+            targetUserId = akhwatMatchId,
+            stage = "Tukar CV",
+            note = "Sudah membaca biodata lengkap. Visi pendidikan anak dan kota domisili sejalan. InsyaAllah istikharah pekan ini sebelum mengenalkan ke orang tua.",
+            updatedAt = nowIso(offsetHoursAgo = 1)
+        )
+    }
+
+    private fun requireActiveProfile(): Profile {
+        val uid = currentUserId ?: throw IllegalStateException("Silakan masuk terlebih dahulu.")
+        return profiles[uid] ?: throw IllegalStateException("Profil tidak ditemukan.")
+    }
+
+    private fun isBlockedBetween(a: String, b: String): Boolean {
+        val aBlocksB = blocks[a]?.any { it.first == b } == true
+        val bBlocksA = blocks[b]?.any { it.first == a } == true
+        return aBlocksB || bBlocksA
+    }
+
+    private fun isMutualMatch(a: String, b: String): Boolean {
+        if (isBlockedBetween(a, b)) return false
+        val aLikesB = likes.any { it.fromUserId == a && it.toUserId == b }
+        val bLikesA = likes.any { it.fromUserId == b && it.toUserId == a }
+        return aLikesB && bLikesA
+    }
+
+    override suspend fun getCurrentProfile(): Profile? {
+        val uid = currentUserId ?: return null
+        return profiles[uid]
+    }
+
+    override suspend fun signIn(email: String, password: String): Profile {
+        delay(250)
+        val normalized = email.trim().lowercase()
+        val entry = credentials[normalized]
+            ?: throw IllegalArgumentException(
+                "Email belum terdaftar di Mode Demo. Gunakan ikhwan@sakinah.id / akhwat@sakinah.id (sandi: sakinah123) atau daftar akun baru."
+            )
+        if (entry.first != password) {
+            throw IllegalArgumentException("Kata sandi tidak sesuai.")
+        }
+        currentUserId = entry.second
+        touchLastActive()
+        return requireActiveProfile()
+    }
+
+    override suspend fun signUp(input: SignUpInput): Profile {
+        delay(250)
+        val normalized = input.email.trim().lowercase()
+        if (credentials.containsKey(normalized)) {
+            throw IllegalArgumentException("Email sudah terdaftar. Silakan masuk menggunakan akun tersebut.")
+        }
+        val newId = "demo-user-${UUID.randomUUID().toString().take(8)}"
+        val now = nowIso()
+        val profile = Profile(
+            id = newId,
+            name = input.name.trim(),
+            gender = input.gender.dbValue,
+            age = input.age,
+            city = input.city,
+            lastActiveAt = now,
+            isVerified = false,
+            isActive = true,
+            hideFullNameUntilMatch = false,
+            planTier = "free",
+            createdAt = now
+        )
+        profiles[newId] = profile
+        credentials[normalized] = input.password to newId
+        currentUserId = newId
+
+        // Agar pengguna baru di Mode Demo dapat langsung mencoba fitur Saling Cocok pada salah satu calon
+        val autoLiker = profiles.values.firstOrNull { it.genderEnum == input.gender.opposite() }
+        if (autoLiker != null) {
+            likes.add(LikeRecord("like-auto-${UUID.randomUUID()}", autoLiker.id, newId, now))
+        }
+
+        return profile
+    }
+
+    override suspend fun signInDemoAccount(gender: String): Profile {
+        delay(150)
+        currentUserId = if (gender.equals("akhwat", ignoreCase = true)) {
+            "demo-akhwat-1"
+        } else {
+            "demo-ikhwan-1"
+        }
+        touchLastActive()
+        return requireActiveProfile()
+    }
+
+    override suspend fun signOut() {
+        currentUserId = null
+    }
+
+    override suspend fun touchLastActive() {
+        val uid = currentUserId ?: return
+        val existing = profiles[uid] ?: return
+        profiles[uid] = existing.copy(lastActiveAt = nowIso())
+    }
+
+    override suspend fun updateMyProfile(payload: ProfileUpdatePayload): Profile {
+        val existing = requireActiveProfile()
+        val updated = existing.copy(
+            name = payload.name,
+            age = payload.age,
+            city = payload.city,
+            job = payload.job,
+            bio = payload.bio,
+            interests = payload.interests,
+            ciriKarakter = payload.ciriKarakter,
+            quranDetail = payload.quranDetail,
+            biodata = payload.biodata,
+            qaAgama = payload.qaAgama,
+            qaNikah = payload.qaNikah,
+            isActive = payload.isActive,
+            hideFullNameUntilMatch = payload.hideFullNameUntilMatch,
+            lastActiveAt = nowIso()
+        )
+        profiles[existing.id] = updated
+        return updated
+    }
+
+    override suspend fun fetchExploreCandidates(): List<Profile> {
+        val me = requireActiveProfile()
+        val opposite = me.genderEnum.opposite()
+        val alreadyLiked = likes.filter { it.fromUserId == me.id }.map { it.toUserId }.toSet()
+
+        return profiles.values
+            .filter { candidate ->
+                candidate.id != me.id &&
+                    candidate.genderEnum == opposite &&
+                    candidate.isActive &&
+                    candidate.id !in alreadyLiked &&
+                    !isBlockedBetween(me.id, candidate.id)
+            }
+            .sortedByDescending { it.lastActiveAt }
+    }
+
+    override suspend fun getOutgoingLikeCount(): Int {
+        val me = requireActiveProfile()
+        return likes.count { it.fromUserId == me.id && !isBlockedBetween(me.id, it.toUserId) }
+    }
+
+    override suspend fun likeProfile(targetProfile: Profile): LikeActionResult {
+        val me = requireActiveProfile()
+        if (isBlockedBetween(me.id, targetProfile.id)) {
+            throw IllegalStateException("Interaksi tidak tersedia karena akun saling memblokir.")
+        }
+
+        val maxLikes = me.planEnum.maxLikes
+        if (maxLikes != null && getOutgoingLikeCount() >= maxLikes) {
+            throw QuotaExceededException(
+                kind = QuotaKind.LIKES,
+                message = "Kuota pilihan calon ${me.planEnum.title} (maksimal $maxLikes calon) telah habis. Silakan upgrade paket."
+            )
+        }
+
+        if (likes.none { it.fromUserId == me.id && it.toUserId == targetProfile.id }) {
+            likes.add(
+                LikeRecord(
+                    id = "like-${UUID.randomUUID()}",
+                    fromUserId = me.id,
+                    toUserId = targetProfile.id,
+                    createdAt = nowIso()
+                )
+            )
+        }
+
+        val mutual = isMutualMatch(me.id, targetProfile.id)
+        return LikeActionResult(isMutualMatch = mutual, targetProfile = targetProfile)
+    }
+
+    override suspend fun fetchMatches(): List<MatchSummary> {
+        val me = requireActiveProfile()
+        return likes
+            .filter { it.fromUserId == me.id && !isBlockedBetween(me.id, it.toUserId) }
+            .sortedByDescending { it.createdAt }
+            .mapNotNull { like ->
+                val partner = profiles[like.toUserId] ?: return@mapNotNull null
+                MatchSummary(
+                    profile = partner,
+                    isMutual = isMutualMatch(me.id, partner.id),
+                    likedAt = like.createdAt,
+                    note = privateNotes[me.id to partner.id]
+                )
+            }
+    }
+
+    override suspend fun cancelLike(targetUserId: String) {
+        val me = requireActiveProfile()
+        likes.removeAll { it.fromUserId == me.id && it.toUserId == targetUserId }
+    }
+
+    override suspend fun savePrivateNote(
+        targetUserId: String,
+        stage: String,
+        note: String
+    ): PrivateNote {
+        val me = requireActiveProfile()
+        val saved = PrivateNote(
+            id = privateNotes[me.id to targetUserId]?.id ?: "note-${UUID.randomUUID()}",
+            ownerId = me.id,
+            targetUserId = targetUserId,
+            stage = stage,
+            note = note.trim(),
+            updatedAt = nowIso()
+        )
+        privateNotes[me.id to targetUserId] = saved
+        return saved
+    }
+
+    override suspend fun fetchMessages(partnerId: String): List<MessageRecord> {
+        val me = requireActiveProfile()
+        if (isBlockedBetween(me.id, partnerId)) return emptyList()
+        return messages
+            .filter {
+                (it.senderId == me.id && it.receiverId == partnerId) ||
+                    (it.senderId == partnerId && it.receiverId == me.id)
+            }
+            .sortedBy { it.createdAt }
+    }
+
+    override fun observeMessages(partnerId: String): Flow<MessageRecord> {
+        val uid = currentUserId
+        return messageStream.filter { msg ->
+            uid != null &&
+                !isBlockedBetween(uid, partnerId) &&
+                ((msg.senderId == uid && msg.receiverId == partnerId) ||
+                    (msg.senderId == partnerId && msg.receiverId == uid))
+        }
+    }
+
+    override suspend fun sendMessage(partnerId: String, content: String): MessageRecord {
+        val me = requireActiveProfile()
+        val trimmed = content.trim()
+        require(trimmed.isNotEmpty()) { "Pesan tidak boleh kosong." }
+
+        if (isBlockedBetween(me.id, partnerId)) {
+            throw IllegalStateException("Tidak dapat mengirim pesan karena akun saling memblokir.")
+        }
+        if (!isMutualMatch(me.id, partnerId)) {
+            throw IllegalStateException("Ruang obrolan hanya terbuka jika kedua belah pihak saling cocok.")
+        }
+
+        val maxMessages = me.planEnum.maxMessagesPerMatch
+        val alreadySent = messages.count { it.senderId == me.id && it.receiverId == partnerId }
+        if (maxMessages != null && alreadySent >= maxMessages) {
+            throw QuotaExceededException(
+                kind = QuotaKind.MESSAGES,
+                message = "Kuota pesan ${me.planEnum.title} (maksimal $maxMessages pesan per calon) telah habis. Silakan upgrade paket."
+            )
+        }
+
+        val record = MessageRecord(
+            id = "msg-${UUID.randomUUID()}",
+            senderId = me.id,
+            receiverId = partnerId,
+            content = trimmed,
+            createdAt = nowIso()
+        )
+        messages.add(record)
+        messageStream.tryEmit(record)
+        return record
+    }
+
+    override suspend fun blockUser(targetUserId: String) {
+        val me = requireActiveProfile()
+        val list = blocks.getOrPut(me.id) { mutableListOf() }
+        if (list.none { it.first == targetUserId }) {
+            list.add(targetUserId to nowIso())
+        }
+    }
+
+    override suspend fun unblockUser(targetUserId: String) {
+        val me = requireActiveProfile()
+        blocks[me.id]?.removeAll { it.first == targetUserId }
+    }
+
+    override suspend fun fetchBlockedUsers(): List<BlockedUserSummary> {
+        val me = requireActiveProfile()
+        return blocks[me.id].orEmpty().mapNotNull { (blockedId, blockedAt) ->
+            val p = profiles[blockedId] ?: return@mapNotNull null
+            BlockedUserSummary(
+                blockedId = blockedId,
+                name = p.name,
+                city = p.city,
+                gender = p.gender,
+                blockedAt = blockedAt
+            )
+        }
+    }
+
+    override suspend fun reportUser(targetUserId: String, reason: String, details: String) {
+        delay(200)
+        // Laporan tercatat aman pada simulasi Mode Demo
+    }
+
+    override suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse {
+        delay(250)
+        val me = requireActiveProfile()
+        require(targetTier == PlanTier.MEMBER || targetTier == PlanTier.VIP)
+        if (me.planEnum.rank >= targetTier.rank) {
+            throw IllegalStateException("Paket aktif Anda saat ini sudah ${me.planEnum.title}.")
+        }
+
+        val orderId = "SAKINAH-${targetTier.dbValue.uppercase()}-${System.currentTimeMillis().toString().takeLast(6)}"
+        val demoSnapUrl = "https://simulator.sandbox.midtrans.com/"
+        val order = PaymentOrder(
+            id = "ord-${UUID.randomUUID()}",
+            orderId = orderId,
+            userId = me.id,
+            targetTier = targetTier.dbValue,
+            amount = targetTier.priceRupiah,
+            status = "pending",
+            paymentType = "qris",
+            snapToken = "demo-snap-token-$orderId",
+            snapRedirectUrl = demoSnapUrl,
+            createdAt = nowIso()
+        )
+        paymentOrders.getOrPut(me.id) { mutableListOf() }.add(0, order)
+
+        return MidtransPaymentResponse(
+            orderId = orderId,
+            targetTier = targetTier.dbValue,
+            amount = targetTier.priceRupiah,
+            status = "pending",
+            snapToken = order.snapToken,
+            redirectUrl = demoSnapUrl
+        )
+    }
+
+    override suspend fun fetchPaymentOrders(): List<PaymentOrder> {
+        val me = requireActiveProfile()
+        return paymentOrders[me.id].orEmpty().toList()
+    }
+
+    override suspend fun checkPaymentStatus(orderId: String?): Profile {
+        delay(250)
+        val me = requireActiveProfile()
+        val orders = paymentOrders[me.id].orEmpty()
+        val pendingIdx = if (!orderId.isNullOrBlank()) {
+            orders.indexOfFirst { it.orderId == orderId && it.status == "pending" }
+        } else {
+            orders.indexOfFirst { it.status == "pending" }
+        }
+
+        if (pendingIdx >= 0) {
+            val pending = orders[pendingIdx]
+            val settled = pending.copy(status = "settlement", paymentType = "qris")
+            paymentOrders[me.id]?.set(pendingIdx, settled)
+
+            val targetPlan = PlanTier.fromDb(pending.targetTier)
+            if (targetPlan.rank > me.planEnum.rank) {
+                profiles[me.id] = me.copy(planTier = targetPlan.dbValue)
+            }
+        }
+        return requireActiveProfile()
+    }
+}

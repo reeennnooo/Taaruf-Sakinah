@@ -1,0 +1,59 @@
+package id.sakinah.taaruf.data.repository
+
+import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.LikeActionResult
+import id.sakinah.taaruf.data.model.MatchSummary
+import id.sakinah.taaruf.data.model.MessageRecord
+import id.sakinah.taaruf.data.model.MidtransPaymentResponse
+import id.sakinah.taaruf.data.model.PaymentOrder
+import id.sakinah.taaruf.data.model.PlanTier
+import id.sakinah.taaruf.data.model.PrivateNote
+import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.ProfileUpdatePayload
+import id.sakinah.taaruf.data.model.SignUpInput
+import kotlinx.coroutines.flow.Flow
+
+interface SakinahRepository {
+    val isDemoMode: Boolean
+
+    // Autentikasi
+    suspend fun getCurrentProfile(): Profile?
+    suspend fun signIn(email: String, password: String): Profile
+    suspend fun signUp(input: SignUpInput): Profile
+    suspend fun signInDemoAccount(gender: String): Profile
+    suspend fun signOut()
+
+    // Status Aktivitas
+    suspend fun touchLastActive()
+
+    // Profil Saya
+    suspend fun updateMyProfile(payload: ProfileUpdatePayload): Profile
+
+    // Jelajahi (Explore)
+    suspend fun fetchExploreCandidates(): List<Profile>
+    suspend fun getOutgoingLikeCount(): Int
+    suspend fun likeProfile(targetProfile: Profile): LikeActionResult
+
+    // Cocok & Menunggu Balasan
+    suspend fun fetchMatches(): List<MatchSummary>
+    suspend fun cancelLike(targetUserId: String)
+
+    // Catatan Pribadi & Tahap Ta'aruf
+    suspend fun savePrivateNote(targetUserId: String, stage: String, note: String): PrivateNote
+
+    // Obrolan Real-Time
+    suspend fun fetchMessages(partnerId: String): List<MessageRecord>
+    fun observeMessages(partnerId: String): Flow<MessageRecord>
+    suspend fun sendMessage(partnerId: String, content: String): MessageRecord
+
+    // Moderasi (Blokir & Lapor)
+    suspend fun blockUser(targetUserId: String)
+    suspend fun unblockUser(targetUserId: String)
+    suspend fun fetchBlockedUsers(): List<BlockedUserSummary>
+    suspend fun reportUser(targetUserId: String, reason: String, details: String)
+
+    // Keanggotaan & Pembayaran Midtrans
+    suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse
+    suspend fun fetchPaymentOrders(): List<PaymentOrder>
+    suspend fun checkPaymentStatus(orderId: String? = null): Profile
+}
