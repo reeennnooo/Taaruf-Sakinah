@@ -15,6 +15,7 @@ import id.sakinah.taaruf.data.repository.CpanelAdminDashboardDto
 import id.sakinah.taaruf.data.repository.CpanelAuthResponse
 import id.sakinah.taaruf.data.repository.CpanelMatchSummaryDto
 import id.sakinah.taaruf.data.repository.DemoSakinahRepository
+import id.sakinah.taaruf.data.update.AppUpdateEvaluator
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.domain.CvFormatter
@@ -350,5 +351,55 @@ class SakinahDomainTest {
         assertEquals(1, dashboard.payments.size)
         assertEquals(200_000, dashboard.payments.first().order.amount)
         assertEquals(3, dashboard.totalMutualMatches)
+    }
+
+    @Test
+    fun appUpdateEvaluator_detectsNewerVersionAndParsesManifests() {
+        assertTrue(AppUpdateEvaluator.isNewerVersion(15, "1.1.5", 14, "1.1.4"))
+        assertFalse(AppUpdateEvaluator.isNewerVersion(14, "1.1.4", 14, "1.1.4"))
+        assertFalse(AppUpdateEvaluator.isNewerVersion(13, "1.1.3", 14, "1.1.4"))
+
+        // Fallback semver bila version_code == 0
+        assertTrue(AppUpdateEvaluator.isNewerVersion(0, "1.2.0", 14, "1.1.9"))
+        assertFalse(AppUpdateEvaluator.isNewerVersion(0, "1.1.0", 14, "1.1.0"))
+
+        val manifestRaw = """
+            {
+              "version_code": 18,
+              "version_name": "1.1.8",
+              "apk_url": "https://github.com/reeennnooo/Taaruf-Sakinah/releases/download/v1.1.8/Sakinah-v1.1.8-vc18.apk",
+              "release_notes": "Pembaruan fitur notifikasi update",
+              "mandatory": false,
+              "published_at": "2026-12-22T06:00:00Z"
+            }
+        """.trimIndent()
+        val manifest = AppUpdateEvaluator.parseManifest(manifestRaw)
+        assertEquals(18, manifest?.versionCode)
+        assertEquals("1.1.8", manifest?.versionName)
+        assertTrue(manifest?.apkUrl?.endsWith(".apk") == true)
+
+        val ghRaw = """
+            {
+              "tag_name": "v1.1.9",
+              "name": "Sakinah v1.1.9",
+              "body": "Perbaikan performa obrolan",
+              "published_at": "2026-12-22T07:00:00Z",
+              "assets": [
+                {
+                  "name": "version.json",
+                  "browser_download_url": "https://github.com/reeennnooo/Taaruf-Sakinah/releases/download/v1.1.9/version.json"
+                },
+                {
+                  "name": "Sakinah-v1.1.9-vc19.apk",
+                  "browser_download_url": "https://github.com/reeennnooo/Taaruf-Sakinah/releases/download/v1.1.9/Sakinah-v1.1.9-vc19.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val ghRelease = AppUpdateEvaluator.parseGitHubRelease(ghRaw)
+        assertEquals(19, ghRelease?.versionCode)
+        assertEquals("1.1.9", ghRelease?.versionName)
+        assertEquals("Perbaikan performa obrolan", ghRelease?.releaseNotes)
+        assertTrue(ghRelease?.apkUrl?.contains("Sakinah-v1.1.9-vc19.apk") == true)
     }
 }

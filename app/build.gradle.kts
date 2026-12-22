@@ -23,6 +23,23 @@ fun readConfigProperty(name: String, defaultValue: String = ""): String {
     return raw.replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
+val resolvedVersionCode: Int = (
+    providers.gradleProperty("APP_VERSION_CODE").orNull
+        ?: System.getenv("APP_VERSION_CODE")
+        ?: "2"
+    ).trim().toIntOrNull()?.coerceAtLeast(1) ?: 2
+
+val resolvedVersionName: String = (
+    providers.gradleProperty("APP_VERSION_NAME").orNull
+        ?: System.getenv("APP_VERSION_NAME")
+        ?: "1.1.0"
+    ).trim().ifEmpty { "1.1.0" }
+
+val customKeystorePath = readConfigProperty("SIGNING_KEYSTORE_PATH")
+val customStorePassword = readConfigProperty("SIGNING_STORE_PASSWORD")
+val customKeyAlias = readConfigProperty("SIGNING_KEY_ALIAS")
+val customKeyPassword = readConfigProperty("SIGNING_KEY_PASSWORD")
+
 android {
     namespace = "id.sakinah.taaruf"
     compileSdk = 35
@@ -31,8 +48,8 @@ android {
         applicationId = "id.sakinah.taaruf"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -46,11 +63,41 @@ android {
         )
         buildConfigField("String", "SUPABASE_URL", "\"${readConfigProperty("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${readConfigProperty("SUPABASE_ANON_KEY")}\"")
+        buildConfigField(
+            "String",
+            "UPDATE_MANIFEST_URL",
+            "\"${readConfigProperty("UPDATE_MANIFEST_URL", "https://github.com/reeennnooo/Taaruf-Sakinah/releases/latest/download/version.json")}\""
+        )
+        buildConfigField(
+            "String",
+            "UPDATE_GITHUB_API_URL",
+            "\"${readConfigProperty("UPDATE_GITHUB_API_URL", "https://api.github.com/repos/reeennnooo/Taaruf-Sakinah/releases/latest")}\""
+        )
+    }
+
+    signingConfigs {
+        create("sakinahStable") {
+            if (customKeystorePath.isNotBlank() && file(customKeystorePath).exists()) {
+                storeFile = file(customKeystorePath)
+                storePassword = customStorePassword
+                keyAlias = customKeyAlias
+                keyPassword = customKeyPassword
+            } else {
+                storeFile = file("signing/sakinah-update.keystore")
+                storePassword = "sakinah-update-2026"
+                keyAlias = "sakinah-update"
+                keyPassword = "sakinah-update-2026"
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("sakinahStable")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("sakinahStable")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

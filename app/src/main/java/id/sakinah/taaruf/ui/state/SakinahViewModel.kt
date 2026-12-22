@@ -3,6 +3,7 @@ package id.sakinah.taaruf.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import id.sakinah.taaruf.BuildConfig
 import id.sakinah.taaruf.data.model.AdminPaymentItem
 import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BlockedUserSummary
@@ -18,8 +19,12 @@ import id.sakinah.taaruf.data.model.QuotaExceededException
 import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.data.model.SignUpInput
 import id.sakinah.taaruf.data.repository.SakinahRepository
+import id.sakinah.taaruf.data.update.AppUpdateInfo
+import id.sakinah.taaruf.data.update.AppUpdateManager
+import id.sakinah.taaruf.data.update.UpdateCheckResult
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.CompatibilityCalculator
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +88,15 @@ data class SakinahUiState(
     val adminCityFilter: String = SakinahConstants.ALL_CITIES_OPTION,
     val adminPlanFilter: String = "Semua",
     val adminVerifiedFilter: String = "Semua",
+
+    // Pembaruan Aplikasi (In-App Update tanpa Uninstall)
+    val availableUpdate: AppUpdateInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val downloadProgress: Int = 0,
+    val downloadedApkPath: String? = null,
+    val updateError: String? = null,
 
     // Dialog / Bottom Sheet Bersama
     val biodataSheetTarget: Pair<Profile, Boolean>? = null, // Pair(profile, isMutualMatch)
@@ -162,7 +176,8 @@ data class SakinahUiState(
 }
 
 class SakinahViewModel(
-    private val repository: SakinahRepository
+    private val repository: SakinahRepository,
+    private val updateManager: AppUpdateManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -175,6 +190,7 @@ class SakinahViewModel(
 
     init {
         checkExistingSession()
+        checkForAppUpdate(isManual = false)
     }
 
     private fun checkExistingSession() {
@@ -376,9 +392,13 @@ class SakinahViewModel(
             heartbeatJob?.cancel()
             chatObserverJob?.cancel()
             runCatching { repository.signOut() }
+            val currentUpdate = _uiState.value.availableUpdate
+            val currentApkPath = _uiState.value.downloadedApkPath
             _uiState.value = SakinahUiState(
                 isInitializing = false,
                 isDemoMode = repository.isDemoMode,
+                availableUpdate = currentUpdate,
+                downloadedApkPath = currentApkPath,
                 snackbarMessage = "Anda telah keluar dari akun Sakinah."
             )
         }
@@ -1057,6 +1077,106 @@ class SakinahViewModel(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // PEMBARUAN APLIKASI (IN-APP UPDATE)
+    // -------------------------------------------------------------------------
+
+    fun checkForAppUpdate(isManual: Boolean = false) {
+        val manager = updateManager ?: return
+        if (_uiState.value.isCheckingUpdate) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true, updateError = null) }
+            when (val result = manager.checkForUpdate()) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = result.info,
+                            showUpdateDialog = true,
+                            updateError = null
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = null,
+                            showUpdateDialog = false,
+                            snackbarMessage = if (isManual) {
+                                "Aplikasi Sakinah Anda sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
+                            } else {
+                                it.snackbarMessage
+                            }
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            snackbarMessage = if (isManual) result.message else it.snackbarMessage
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_uiState.value.availableUpdate != null) {
+            _uiState.update { it.copy(showUpdateDialog = true, updateError = null) }
+        } else {
+            checkForAppUpdate(isManual = true)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun downloadUpdateApk(onApkReady: (File) -> Unit) {
+        val manager = updateManager ?: return
+        val info = _uiState.value.availableUpdate ?: return
+        if (_uiState.value.isDownloadingUpdate) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    downloadProgress = 0,
+                    updateError = null
+                )
+            }
+            runCatching {
+                manager.downloadApk(info) { percent ->
+                    _uiState.update { it.copy(downloadProgress = percent) }
+                }
+            }.onSuccess { apkFile ->
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        downloadProgress = 100,
+                        downloadedApkPath = apkFile.absolutePath,
+                        updateError = null
+                    )
+                }
+                onApkReady(apkFile)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateError = friendlyError(
+                            err,
+                            "Gagal mengunduh berkas pembaruan. Coba lagi atau unduh via browser."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun showMessage(message: String) {
         _uiState.update { it.copy(snackbarMessage = message) }
     }
@@ -1086,10 +1206,13 @@ class SakinahViewModel(
         chatObserverJob?.cancel()
     }
 
-    class Factory(private val repository: SakinahRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repository: SakinahRepository,
+        private val updateManager: AppUpdateManager? = null
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SakinahViewModel(repository) as T
+            return SakinahViewModel(repository, updateManager) as T
         }
     }
 }

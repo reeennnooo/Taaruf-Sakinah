@@ -138,12 +138,15 @@ SUPABASE_ANON_KEY=<SUPABASE_ANON_KEY_ANDA>
 
 ---
 
-## Build APK Otomatis via GitHub Actions
+## Update Tanpa Uninstall & Notifikasi Pembaruan Otomatis
 
-Repositori ini dilengkapi workflow [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) yang otomatis menjalankan unit test dan membangun APK debug setiap kali ada `push` ke branch `main` (atau bisa dijalankan manual lewat tombol **Run workflow** di tab **Actions**).
+Aplikasi Sakinah mendukung **pembaruan langsung di atas aplikasi terpasang (tanpa perlu uninstall dan tanpa kehilangan data/sesi login)** serta **notifikasi update otomatis** (baik melalui notifikasi sistem Android maupun banner & dialog di dalam aplikasi):
 
-- **Mengunduh APK**: Buka tab **Actions → Build Sakinah Android APK → pilih run terbaru → Artifacts → `sakinah-debug-apk`**.
-- **Menghubungkan ke Supabase dari GitHub Actions (Opsional)**: Tambahkan Repository Secrets `SUPABASE_URL` dan `SUPABASE_ANON_KEY` di **Settings → Secrets and variables → Actions**. Jika dibiarkan kosong, APK tetap terbangun dalam **Mode Demo Lokal**.
+- **Tanda Tangan Konsisten (`app/signing/sakinah-update.keystore`)**: Setiap build lokal maupun GitHub Actions memakai sertifikat tanda tangan yang sama dan `versionCode` yang otomatis terus bertambah (`GITHUB_RUN_NUMBER + 10`), sehingga Android selalu mengizinkan pemasangan menimpa versi lama.
+  *(Catatan: jika di perangkat Anda sebelumnya terpasang APK lama sebelum fitur ini dibuat, lakukan pemasangan ulang satu kali; untuk seluruh pembaruan berikutnya cukup ketuk **Unduh & Pasang** langsung dari aplikasi tanpa uninstall.)*
+- **Notifikasi Update di Aplikasi**: Saat aplikasi dibuka (atau saat mengetuk **Profil Saya → Cek Update** / ikon update di Panel Super Admin), aplikasi memeriksa `version.json` dari **GitHub Releases** terbaru, menampilkan notifikasi di bilah status Android & banner di dalam aplikasi, mengunduh APK dengan progres, lalu membuka installer Android secara langsung.
+- **Mengunduh APK Terbaru**: Buka halaman **Releases** (`https://github.com/reeennnooo/Taaruf-Sakinah/releases/latest`) untuk langsung mengunduh `Sakinah-latest.apk` tanpa perlu login GitHub, atau melalui tab **Actions → Build Sakinah Android APK → Artifacts**.
+- **Opsional Custom Keystore & Secrets di GitHub**: Tambahkan Repository Secrets `CPANEL_API_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, atau `SIGNING_KEYSTORE_BASE64` (`SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`) di **Settings → Secrets and variables → Actions** bila ingin memakai keystore privat khusus produksi.
 
 ---
 
@@ -153,8 +156,8 @@ Repositori ini dilengkapi workflow [`.github/workflows/build-apk.yml`](.github/w
 # Jalankan unit test
 ./gradlew testDebugUnitTest
 
-# Bangun APK debug
-./gradlew assembleDebug
+# Bangun APK debug & release bertanda tangan konsisten
+./gradlew assembleDebug assembleRelease
 ```
 
-Hasil APK debug akan tersedia di `app/build/outputs/apk/debug/app-debug.apk`.
+Hasil APK tersedia di `app/build/outputs/apk/debug/app-debug.apk` dan `app/build/outputs/apk/release/app-release.apk`.

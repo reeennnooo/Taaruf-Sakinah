@@ -6,10 +6,18 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Catatan pembaruan yang tampil pada notifikasi update aplikasi"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Test & Build Debug APK
+    name: Test, Build Signed APK & Publish Update Release
     runs-on: ubuntu-latest
 
     steps:
@@ -25,11 +33,24 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare local.properties from GitHub Secrets (optional)
+      - name: Compute Monotonic Version Code & Name
+        id: version
+        run: |
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "APK_VERSION_CODE=${VERSION_CODE}, APK_VERSION_NAME=${VERSION_NAME}"
+
+      - name: Prepare local.properties & Optional Custom Keystore
         env:
           CPANEL_API_URL: ${{ secrets.CPANEL_API_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           {
             if [ -n "${CPANEL_API_URL}" ]; then
@@ -37,6 +58,13 @@ jobs:
             fi
             echo "SUPABASE_URL=${SUPABASE_URL}"
             echo "SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}"
+            if [ -n "${SIGNING_KEYSTORE_BASE64}" ]; then
+              echo "${SIGNING_KEYSTORE_BASE64}" | base64 -d > app/signing/custom-release.keystore
+              echo "SIGNING_KEYSTORE_PATH=signing/custom-release.keystore"
+              echo "SIGNING_STORE_PASSWORD=${SIGNING_STORE_PASSWORD}"
+              echo "SIGNING_KEY_ALIAS=${SIGNING_KEY_ALIAS}"
+              echo "SIGNING_KEY_PASSWORD=${SIGNING_KEY_PASSWORD}"
+            fi
           } > local.properties
 
       - name: Make gradlew executable
@@ -45,12 +73,90 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Consistently Signed Release & Debug APKs
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          ./gradlew assembleRelease assembleDebug \
+            -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
+            -PAPP_VERSION_NAME="${APP_VERSION_NAME}"
 
-      - name: Upload Sakinah Debug APK
+      - name: Prepare Release APK & version.json Manifest
+        id: release_files
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          mkdir -p release-assets
+          APK_FILE="Sakinah-v${APP_VERSION_NAME}-vc${APP_VERSION_CODE}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-assets/${APK_FILE}"
+          cp app/build/outputs/apk/release/app-release.apk "release-assets/Sakinah-latest.apk"
+
+          if [ -n "${INPUT_NOTES}" ]; then
+            NOTES="${INPUT_NOTES}"
+          else
+            COMMIT_SUBJECT="$(git log -1 --pretty=%s)"
+            NOTES="Pembaruan Sakinah v${APP_VERSION_NAME}: ${COMMIT_SUBJECT}"
+          fi
+
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${APP_VERSION_NAME}/${APK_FILE}"
+
+          jq -n \
+            --argjson version_code "${APP_VERSION_CODE}" \
+            --arg version_name "${APP_VERSION_NAME}" \
+            --arg apk_url "${APK_URL}" \
+            --arg release_notes "${NOTES}" \
+            --arg published_at "${PUBLISHED_AT}" \
+            '{
+              version_code: $version_code,
+              version_name: $version_name,
+              apk_url: $apk_url,
+              release_notes: $release_notes,
+              mandatory: false,
+              published_at: $published_at
+            }' > release-assets/version.json
+
+          cat release-assets/version.json
+          echo "apk_file=${APK_FILE}" >> "$GITHUB_OUTPUT"
+          echo "notes=${NOTES}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Sakinah APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: sakinah-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            release-assets/${{ steps.release_files.outputs.apk_file }}
+            release-assets/version.json
+            app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Publish GitHub Release for In-App Auto-Update
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: v${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APK_FILE: ${{ steps.release_files.outputs.apk_file }}
+          NOTES: ${{ steps.release_files.outputs.notes }}
+        run: |
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" \
+              "release-assets/${APK_FILE}" \
+              "release-assets/Sakinah-latest.apk" \
+              "release-assets/version.json" \
+              --clobber
+          else
+            gh release create "${TAG_NAME}" \
+              "release-assets/${APK_FILE}" \
+              "release-assets/Sakinah-latest.apk" \
+              "release-assets/version.json" \
+              --title "Sakinah v${VERSION_NAME} (Build ${VERSION_CODE})" \
+              --notes "${NOTES}
+
+          **Update Tanpa Uninstall:** APK ini ditandatangani dengan sertifikat yang konsisten sehingga dapat langsung dipasang menimpa versi sebelumnya tanpa menghapus data maupun sesi login." \
+              --latest
+          fi

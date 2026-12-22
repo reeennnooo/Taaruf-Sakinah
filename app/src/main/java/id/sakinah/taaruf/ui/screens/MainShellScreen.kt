@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -44,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,13 +59,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.sakinah.taaruf.data.update.AppUpdateManager
+import id.sakinah.taaruf.data.update.AppUpdateNotificationHelper
 import id.sakinah.taaruf.domain.CompatibilityCalculator
+import id.sakinah.taaruf.ui.components.AppUpdateDialog
 import id.sakinah.taaruf.ui.components.BlockConfirmDialog
 import id.sakinah.taaruf.ui.components.FullBiodataBottomSheet
 import id.sakinah.taaruf.ui.components.PrivateNotesBottomSheet
 import id.sakinah.taaruf.ui.components.ReportUserDialog
+import id.sakinah.taaruf.ui.components.UpdateAvailableBanner
 import id.sakinah.taaruf.ui.components.UpgradeMembershipBottomSheet
 import id.sakinah.taaruf.ui.components.launchCustomTabUrl
+import id.sakinah.taaruf.ui.state.SakinahUiState
 import id.sakinah.taaruf.ui.state.SakinahViewModel
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
@@ -72,24 +79,56 @@ import id.sakinah.taaruf.ui.theme.SakinahSurface
 import id.sakinah.taaruf.ui.theme.SakinahTeal
 import id.sakinah.taaruf.ui.theme.SakinahTealDark
 import id.sakinah.taaruf.ui.theme.SakinahTealSoft
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SakinahRootScreen(viewModel: SakinahViewModel) {
+fun SakinahRootScreen(
+    viewModel: SakinahViewModel,
+    updateManager: AppUpdateManager
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Panggil touch_last_active setiap aplikasi kembali aktif di layar (ON_RESUME)
+    var lastNotifiedVersionCode by rememberSaveable { mutableIntStateOf(-1) }
+    var canInstallPackages by remember { mutableStateOf(updateManager.canRequestPackageInstalls()) }
+
+    fun triggerApkInstall(apkFile: File) {
+        if (!updateManager.canRequestPackageInstalls()) {
+            canInstallPackages = false
+            viewModel.showMessage("Aktifkan izin \"Izinkan dari sumber ini\" untuk Sakinah, lalu ketuk Pasang Sekarang.")
+            updateManager.openInstallPermissionSettings(context)
+        } else {
+            canInstallPackages = true
+            runCatching {
+                updateManager.launchApkInstaller(context, apkFile)
+            }.onFailure {
+                viewModel.showMessage("Gagal membuka installer Android. Silakan unduh melalui browser.")
+            }
+        }
+    }
+
+    // Panggil touch_last_active & segarkan status izin pemasangan APK setiap kali aplikasi kembali aktif
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.triggerImmediateHeartbeat()
+                canInstallPackages = updateManager.canRequestPackageInstalls()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Tampilkan notifikasi sistem Android satu kali setiap kali versi baru terdeteksi
+    LaunchedEffect(state.availableUpdate?.versionCode, state.availableUpdate?.versionName) {
+        val info = state.availableUpdate
+        if (info != null && info.versionCode != lastNotifiedVersionCode) {
+            lastNotifiedVersionCode = info.versionCode
+            AppUpdateNotificationHelper.showUpdateAvailableNotification(context, info)
+        }
     }
 
     // Tampilkan pesan snackbar secara halus
@@ -132,19 +171,38 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = SakinahBackground
         ) { padding ->
-            Box(modifier = Modifier.padding(padding)) {
-                AuthScreen(
-                    isDemoMode = state.isDemoMode,
-                    isLoading = state.authLoading,
-                    errorMessage = state.authError,
-                    onClearError = viewModel::clearAuthError,
-                    onSignIn = viewModel::signIn,
-                    onSignUp = viewModel::signUp,
-                    onSignInDemo = viewModel::signInDemo,
-                    onSignInDemoSuperAdmin = viewModel::signInDemoSuperAdmin
-                )
+            Column(modifier = Modifier.padding(padding)) {
+                state.availableUpdate?.let { info ->
+                    UpdateAvailableBanner(
+                        info = info,
+                        isDownloading = state.isDownloadingUpdate,
+                        downloadProgress = state.downloadProgress,
+                        onUpdateClick = viewModel::openUpdateDialog
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    AuthScreen(
+                        isDemoMode = state.isDemoMode,
+                        isLoading = state.authLoading,
+                        errorMessage = state.authError,
+                        onClearError = viewModel::clearAuthError,
+                        onSignIn = viewModel::signIn,
+                        onSignUp = viewModel::signUp,
+                        onSignInDemo = viewModel::signInDemo,
+                        onSignInDemoSuperAdmin = viewModel::signInDemoSuperAdmin
+                    )
+                }
             }
         }
+        GlobalUpdateDialogHost(
+            state = state,
+            canInstallPackages = canInstallPackages,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onDownloadAndInstall = { viewModel.downloadUpdateApk(::triggerApkInstall) },
+            onInstallDownloaded = { file -> triggerApkInstall(file) },
+            onOpenPermissionSettings = { updateManager.openInstallPermissionSettings(context) },
+            onOpenInBrowser = { url -> launchCustomTabUrl(context, url) }
+        )
         return
     }
 
@@ -184,6 +242,13 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
                         }
                     },
                     actions = {
+                        IconButton(onClick = { viewModel.openUpdateDialog() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = "Cek pembaruan aplikasi",
+                                tint = if (state.availableUpdate != null) SakinahRose else SakinahTeal
+                            )
+                        }
                         IconButton(onClick = viewModel::refreshAdminDashboard) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -202,22 +267,32 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
                 )
             }
         ) { innerPadding ->
-            Box(modifier = Modifier.padding(innerPadding)) {
-                SuperAdminScreen(
-                    state = state,
-                    onSearchQueryChange = viewModel::updateAdminSearchQuery,
-                    onGenderFilterChange = viewModel::updateAdminGenderFilter,
-                    onCityFilterChange = viewModel::updateAdminCityFilter,
-                    onPlanFilterChange = viewModel::updateAdminPlanFilter,
-                    onVerifiedFilterChange = viewModel::updateAdminVerifiedFilter,
-                    onResetFilters = viewModel::resetAdminFilters,
-                    onViewFullBiodata = { profile ->
-                        viewModel.openBiodataSheet(profile, isMutualMatch = true)
-                    },
-                    onUpdateParticipant = viewModel::adminUpdateParticipant,
-                    onUpdateReportStatus = viewModel::adminUpdateReportStatus,
-                    onShowMessage = viewModel::showMessage
-                )
+            Column(modifier = Modifier.padding(innerPadding)) {
+                state.availableUpdate?.let { info ->
+                    UpdateAvailableBanner(
+                        info = info,
+                        isDownloading = state.isDownloadingUpdate,
+                        downloadProgress = state.downloadProgress,
+                        onUpdateClick = viewModel::openUpdateDialog
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    SuperAdminScreen(
+                        state = state,
+                        onSearchQueryChange = viewModel::updateAdminSearchQuery,
+                        onGenderFilterChange = viewModel::updateAdminGenderFilter,
+                        onCityFilterChange = viewModel::updateAdminCityFilter,
+                        onPlanFilterChange = viewModel::updateAdminPlanFilter,
+                        onVerifiedFilterChange = viewModel::updateAdminVerifiedFilter,
+                        onResetFilters = viewModel::resetAdminFilters,
+                        onViewFullBiodata = { profile ->
+                            viewModel.openBiodataSheet(profile, isMutualMatch = true)
+                        },
+                        onUpdateParticipant = viewModel::adminUpdateParticipant,
+                        onUpdateReportStatus = viewModel::adminUpdateReportStatus,
+                        onShowMessage = viewModel::showMessage
+                    )
+                }
             }
         }
 
@@ -230,6 +305,15 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
                 onDismiss = viewModel::closeBiodataSheet
             )
         }
+        GlobalUpdateDialogHost(
+            state = state,
+            canInstallPackages = canInstallPackages,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onDownloadAndInstall = { viewModel.downloadUpdateApk(::triggerApkInstall) },
+            onInstallDownloaded = { file -> triggerApkInstall(file) },
+            onOpenPermissionSettings = { updateManager.openInstallPermissionSettings(context) },
+            onOpenInBrowser = { url -> launchCustomTabUrl(context, url) }
+        )
         return
     }
 
@@ -291,6 +375,17 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
                                 }
                             }
                         }
+                    },
+                    actions = {
+                        if (state.availableUpdate != null) {
+                            IconButton(onClick = viewModel::openUpdateDialog) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = "Pembaruan aplikasi tersedia",
+                                    tint = SakinahRose
+                                )
+                            }
+                        }
                     }
                 )
             },
@@ -350,42 +445,55 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
                 }
             }
         ) { innerPadding ->
-            Box(modifier = Modifier.padding(innerPadding)) {
-                when (selectedTab) {
-                    0 -> ExploreScreen(
-                        state = state,
-                        onSearchQueryChange = viewModel::updateSearchQuery,
-                        onCitySelected = viewModel::updateSelectedCity,
-                        onMinAgeChange = viewModel::updateMinAge,
-                        onMaxAgeChange = viewModel::updateMaxAge,
-                        onSortOptionChange = viewModel::updateSortOption,
-                        onResetFilters = viewModel::resetExploreFilters,
-                        onRefresh = viewModel::refreshExplore,
-                        onSkip = viewModel::skipProfile,
-                        onUndo = viewModel::undoLastSkip,
-                        onLike = viewModel::likeProfile,
-                        onReport = viewModel::requestReportUser,
-                        onBlock = viewModel::requestBlockUser,
-                        onOpenUpgrade = { viewModel.openUpgradeSheet() }
+            Column(modifier = Modifier.padding(innerPadding)) {
+                state.availableUpdate?.let { info ->
+                    UpdateAvailableBanner(
+                        info = info,
+                        isDownloading = state.isDownloadingUpdate,
+                        downloadProgress = state.downloadProgress,
+                        onUpdateClick = viewModel::openUpdateDialog
                     )
-                    1 -> MatchesScreen(
-                        state = state,
-                        onRefresh = viewModel::refreshMatches,
-                        onOpenChat = viewModel::openChat,
-                        onViewBiodata = viewModel::openBiodataSheet,
-                        onOpenPrivateNotes = viewModel::openPrivateNoteSheet,
-                        onCancelMatch = viewModel::cancelMatchOrLike
-                    )
-                    2 -> ProfileScreen(
-                        profile = currentUser,
-                        blockedUsers = state.blockedUsers,
-                        isSaving = state.isSavingProfile,
-                        onSaveProfile = viewModel::updateMyProfile,
-                        onUnblockUser = viewModel::unblockUser,
-                        onOpenUpgrade = { viewModel.openUpgradeSheet() },
-                        onShowMessage = viewModel::showMessage,
-                        onSignOut = viewModel::signOut
-                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    when (selectedTab) {
+                        0 -> ExploreScreen(
+                            state = state,
+                            onSearchQueryChange = viewModel::updateSearchQuery,
+                            onCitySelected = viewModel::updateSelectedCity,
+                            onMinAgeChange = viewModel::updateMinAge,
+                            onMaxAgeChange = viewModel::updateMaxAge,
+                            onSortOptionChange = viewModel::updateSortOption,
+                            onResetFilters = viewModel::resetExploreFilters,
+                            onRefresh = viewModel::refreshExplore,
+                            onSkip = viewModel::skipProfile,
+                            onUndo = viewModel::undoLastSkip,
+                            onLike = viewModel::likeProfile,
+                            onReport = viewModel::requestReportUser,
+                            onBlock = viewModel::requestBlockUser,
+                            onOpenUpgrade = { viewModel.openUpgradeSheet() }
+                        )
+                        1 -> MatchesScreen(
+                            state = state,
+                            onRefresh = viewModel::refreshMatches,
+                            onOpenChat = viewModel::openChat,
+                            onViewBiodata = viewModel::openBiodataSheet,
+                            onOpenPrivateNotes = viewModel::openPrivateNoteSheet,
+                            onCancelMatch = viewModel::cancelMatchOrLike
+                        )
+                        2 -> ProfileScreen(
+                            profile = currentUser,
+                            blockedUsers = state.blockedUsers,
+                            isSaving = state.isSavingProfile,
+                            availableUpdate = state.availableUpdate,
+                            isCheckingUpdate = state.isCheckingUpdate,
+                            onSaveProfile = viewModel::updateMyProfile,
+                            onUnblockUser = viewModel::unblockUser,
+                            onOpenUpgrade = { viewModel.openUpgradeSheet() },
+                            onCheckForUpdate = viewModel::openUpdateDialog,
+                            onShowMessage = viewModel::showMessage,
+                            onSignOut = viewModel::signOut
+                        )
+                    }
                 }
             }
         }
@@ -507,4 +615,45 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
             onReopenSnapUrl = { url -> launchCustomTabUrl(context, url) }
         )
     }
+
+    GlobalUpdateDialogHost(
+        state = state,
+        canInstallPackages = canInstallPackages,
+        onDismiss = viewModel::dismissUpdateDialog,
+        onDownloadAndInstall = { viewModel.downloadUpdateApk(::triggerApkInstall) },
+        onInstallDownloaded = { file -> triggerApkInstall(file) },
+        onOpenPermissionSettings = { updateManager.openInstallPermissionSettings(context) },
+        onOpenInBrowser = { url -> launchCustomTabUrl(context, url) }
+    )
+}
+
+@Composable
+private fun GlobalUpdateDialogHost(
+    state: SakinahUiState,
+    canInstallPackages: Boolean,
+    onDismiss: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onInstallDownloaded: (File) -> Unit,
+    onOpenPermissionSettings: () -> Unit,
+    onOpenInBrowser: (String) -> Unit
+) {
+    val updateInfo = state.availableUpdate ?: return
+    if (!state.showUpdateDialog) return
+
+    val downloadedFile = state.downloadedApkPath?.let { File(it) }?.takeIf { it.exists() }
+    AppUpdateDialog(
+        info = updateInfo,
+        isDownloading = state.isDownloadingUpdate,
+        downloadProgress = state.downloadProgress,
+        hasDownloadedApk = downloadedFile != null,
+        needsInstallPermission = downloadedFile != null && !canInstallPackages,
+        errorMessage = state.updateError,
+        onDismiss = onDismiss,
+        onStartDownloadAndInstall = onDownloadAndInstall,
+        onInstallDownloadedApk = {
+            if (downloadedFile != null) onInstallDownloaded(downloadedFile) else onDownloadAndInstall()
+        },
+        onOpenInstallPermissionSettings = onOpenPermissionSettings,
+        onOpenInBrowser = { onOpenInBrowser(updateInfo.apkUrl) }
+    )
 }

@@ -62,12 +62,15 @@ import androidx.compose.ui.unit.dp
 import id.sakinah.taaruf.data.model.BiodataMendalam
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.CiriKarakter
+import androidx.compose.material.icons.rounded.SystemUpdate
+import id.sakinah.taaruf.BuildConfig
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.ProfileUpdatePayload
 import id.sakinah.taaruf.data.model.QaAgama
 import id.sakinah.taaruf.data.model.QaNikah
 import id.sakinah.taaruf.data.model.QuranDetail
 import id.sakinah.taaruf.data.model.SakinahConstants
+import id.sakinah.taaruf.data.update.AppUpdateInfo
 import id.sakinah.taaruf.domain.CvFormatter
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
 import id.sakinah.taaruf.ui.components.PlanTierBadge
@@ -91,9 +94,12 @@ fun ProfileScreen(
     profile: Profile,
     blockedUsers: List<BlockedUserSummary>,
     isSaving: Boolean,
+    availableUpdate: AppUpdateInfo?,
+    isCheckingUpdate: Boolean,
     onSaveProfile: (ProfileUpdatePayload) -> Unit,
     onUnblockUser: (String) -> Unit,
     onOpenUpgrade: () -> Unit,
+    onCheckForUpdate: () -> Unit,
     onShowMessage: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -767,6 +773,65 @@ fun ProfileScreen(
                                 Text("Buka Blokir", color = SakinahTeal, style = MaterialTheme.typography.labelMedium)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Versi & Pembaruan Aplikasi (Update Tanpa Uninstall)
+        SakinahCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = SakinahTeal,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Pembaruan Aplikasi",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (availableUpdate != null) {
+                            "Versi terbaru v${availableUpdate.versionName} tersedia! (Terpasang: v${BuildConfig.VERSION_NAME})"
+                        } else {
+                            "Terpasang: Sakinah v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (availableUpdate != null) SakinahRose else SakinahTextMuted
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onCheckForUpdate,
+                    enabled = !isCheckingUpdate,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (availableUpdate != null) SakinahRose else SakinahTeal),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = SakinahTeal
+                        )
+                    } else {
+                        Text(
+                            text = if (availableUpdate != null) "Perbarui" else "Cek Update",
+                            color = if (availableUpdate != null) SakinahRose else SakinahTeal,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
