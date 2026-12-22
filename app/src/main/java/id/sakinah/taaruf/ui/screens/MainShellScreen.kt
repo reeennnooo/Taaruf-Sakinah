@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -24,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -137,9 +140,95 @@ fun SakinahRootScreen(viewModel: SakinahViewModel) {
                     onClearError = viewModel::clearAuthError,
                     onSignIn = viewModel::signIn,
                     onSignUp = viewModel::signUp,
-                    onSignInDemo = viewModel::signInDemo
+                    onSignInDemo = viewModel::signInDemo,
+                    onSignInDemoSuperAdmin = viewModel::signInDemoSuperAdmin
                 )
             }
+        }
+        return
+    }
+
+    // Jika akun yang masuk adalah Super Admin, tampilkan langsung Panel Super Admin
+    if (currentUser.isSuperAdmin) {
+        Scaffold(
+            containerColor = SakinahBackground,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SakinahSurface),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Panel Super Admin",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SakinahTeal,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (state.isDemoMode) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = SakinahRoseSoft
+                                ) {
+                                    Text(
+                                        text = "Demo",
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SakinahRose,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = viewModel::refreshAdminDashboard) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Muat ulang data admin",
+                                tint = SakinahTeal
+                            )
+                        }
+                        IconButton(onClick = viewModel::signOut) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = "Keluar",
+                                tint = SakinahRose
+                            )
+                        }
+                    }
+                )
+            }
+        ) { innerPadding ->
+            Box(modifier = Modifier.padding(innerPadding)) {
+                SuperAdminScreen(
+                    state = state,
+                    onSearchQueryChange = viewModel::updateAdminSearchQuery,
+                    onGenderFilterChange = viewModel::updateAdminGenderFilter,
+                    onCityFilterChange = viewModel::updateAdminCityFilter,
+                    onPlanFilterChange = viewModel::updateAdminPlanFilter,
+                    onVerifiedFilterChange = viewModel::updateAdminVerifiedFilter,
+                    onResetFilters = viewModel::resetAdminFilters,
+                    onViewFullBiodata = { profile ->
+                        viewModel.openBiodataSheet(profile, isMutualMatch = true)
+                    },
+                    onUpdateParticipant = viewModel::adminUpdateParticipant,
+                    onUpdateReportStatus = viewModel::adminUpdateReportStatus,
+                    onShowMessage = viewModel::showMessage
+                )
+            }
+        }
+
+        // Modal Biodata Lengkap Peserta untuk Super Admin (menampilkan nama lengkap & seluruh 4 bagian biodata)
+        state.biodataSheetTarget?.let { (profile, _) ->
+            FullBiodataBottomSheet(
+                profile = profile,
+                isMutualMatch = true,
+                compatibilityScore = null,
+                onDismiss = viewModel::closeBiodataSheet
+            )
         }
         return
     }

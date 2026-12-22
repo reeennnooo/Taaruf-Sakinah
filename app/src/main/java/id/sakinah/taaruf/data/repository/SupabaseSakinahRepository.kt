@@ -1,5 +1,11 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.AdminDashboardData
+import id.sakinah.taaruf.data.model.AdminParticipantEmail
+import id.sakinah.taaruf.data.model.AdminPaymentItem
+import id.sakinah.taaruf.data.model.AdminReportItem
+import id.sakinah.taaruf.data.model.AdminResolveReportParams
+import id.sakinah.taaruf.data.model.AdminUpdateParticipantParams
 import id.sakinah.taaruf.data.model.BlockInsertPayload
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.LikeActionResult
@@ -19,6 +25,7 @@ import id.sakinah.taaruf.data.model.ProfileUpdatePayload
 import id.sakinah.taaruf.data.model.QuotaExceededException
 import id.sakinah.taaruf.data.model.QuotaKind
 import id.sakinah.taaruf.data.model.ReportInsertPayload
+import id.sakinah.taaruf.data.model.ReportRecord
 import id.sakinah.taaruf.data.model.SignUpInput
 import id.sakinah.taaruf.data.remote.SupabaseClientProvider
 import io.github.jan.supabase.SupabaseClient
@@ -102,6 +109,10 @@ class SupabaseSakinahRepository(
         throw UnsupportedOperationException("Akun demo cepat hanya tersedia dalam Mode Demo Lokal.")
     }
 
+    override suspend fun signInDemoSuperAdmin(): Profile {
+        throw UnsupportedOperationException("Akun Super Admin demo hanya tersedia dalam Mode Demo Lokal.")
+    }
+
     override suspend fun signOut() {
         client.auth.signOut()
     }
@@ -123,6 +134,7 @@ class SupabaseSakinahRepository(
 
     override suspend fun fetchExploreCandidates(): List<Profile> {
         val me = getCurrentProfile() ?: return emptyList()
+        if (me.isSuperAdmin) return emptyList()
         val oppositeGender = me.genderEnum.opposite().dbValue
 
         val myLikes = client.postgrest.from("likes")
@@ -136,6 +148,7 @@ class SupabaseSakinahRepository(
         val candidates = client.postgrest.from("profiles")
             .select {
                 filter {
+                    eq("role", "user")
                     eq("gender", oppositeGender)
                     eq("is_active", true)
                     neq("id", me.id)
@@ -481,5 +494,103 @@ class SupabaseSakinahRepository(
         }
         return getCurrentProfile()
             ?: throw IllegalStateException("Gagal memuat ulang status keanggotaan Anda.")
+    }
+
+    override suspend fun fetchAdminDashboard(): AdminDashboardData {
+        val me = getCurrentProfile()
+            ?: throw IllegalStateException("Sesi login tidak ditemukan.")
+        if (!me.isSuperAdmin) {
+            throw IllegalAccessException("Akses ditolak: akun Anda bukan Super Admin.")
+        }
+
+        val participants = client.postgrest.from("profiles")
+            .select {
+                filter { eq("role", "user") }
+                order("created_at", Order.DESCENDING)
+            }
+            .decodeList<Profile>()
+
+        val emailMap = runCatching {
+            client.postgrest.rpc("admin_get_participant_emails")
+                .decodeList<AdminParticipantEmail>()
+                .associate { it.userId to it.email }
+        }.getOrDefault(emptyMap())
+
+        val profileById = participants.associateBy { it.id }
+
+        val rawReports = runCatching {
+            client.postgrest.from("reports")
+                .select { order("created_at", Order.DESCENDING) }
+                .decodeList<ReportRecord>()
+        }.getOrDefault(emptyList())
+
+        val reportItems = rawReports.map { r ->
+            AdminReportItem(
+                id = r.id,
+                reporterId = r.reporterId,
+                reporterName = profileById[r.reporterId]?.name ?: "Peserta",
+                reportedId = r.reportedId,
+                reportedName = profileById[r.reportedId]?.name ?: "Peserta",
+                reason = r.reason,
+                details = r.details,
+                status = r.status,
+                createdAt = r.createdAt
+            )
+        }
+
+        val rawPayments = runCatching {
+            client.postgrest.from("payment_orders")
+                .select { order("created_at", Order.DESCENDING) }
+                .decodeList<PaymentOrder>()
+        }.getOrDefault(emptyList())
+
+        val paymentItems = rawPayments.map { order ->
+            AdminPaymentItem(
+                order = order,
+                userName = profileById[order.userId]?.name ?: "Peserta",
+                userEmail = emailMap[order.userId].orEmpty()
+            )
+        }
+
+        val allLikes = runCatching {
+            client.postgrest.from("likes").select().decodeList<LikeRecord>()
+        }.getOrDefault(emptyList())
+        val likePairs = allLikes.map { it.fromUserId to it.toUserId }.toSet()
+        val mutualMatchesCount = likePairs.count { (a, b) -> a < b && (b to a) in likePairs }
+
+        return AdminDashboardData(
+            participants = participants,
+            participantEmails = emailMap,
+            reports = reportItems,
+            payments = paymentItems,
+            totalMutualMatches = mutualMatchesCount
+        )
+    }
+
+    override suspend fun adminUpdateParticipant(
+        userId: String,
+        isVerified: Boolean,
+        planTier: PlanTier,
+        isActive: Boolean
+    ): Profile {
+        return client.postgrest.rpc(
+            function = "admin_update_participant",
+            parameters = AdminUpdateParticipantParams(
+                userId = userId,
+                isVerified = isVerified,
+                planTier = planTier.dbValue,
+                isActive = isActive
+            )
+        ).decodeSingle<Profile>()
+    }
+
+    override suspend fun adminUpdateReportStatus(reportId: String, status: String) {
+        client.postgrest.rpc(
+            function = "admin_resolve_report",
+            parameters = AdminResolveReportParams(
+                reportId = reportId,
+                status = status
+            )
+        )
     }
 }

@@ -1,5 +1,8 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.AdminDashboardData
+import id.sakinah.taaruf.data.model.AdminPaymentItem
+import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.MatchSummary
@@ -60,6 +63,61 @@ internal data class CpanelProfileEnvelope(
     @SerialName("profile") val profile: Profile? = null
 )
 
+@Serializable
+internal data class CpanelAdminReportDto(
+    @SerialName("id") val id: String = "",
+    @SerialName("reporter_id") val reporterId: String = "",
+    @SerialName("reporter_name") val reporterName: String = "Peserta",
+    @SerialName("reported_id") val reportedId: String = "",
+    @SerialName("reported_name") val reportedName: String = "Peserta",
+    @SerialName("reason") val reason: String = "",
+    @SerialName("details") val details: String = "",
+    @SerialName("status") val status: String = "pending",
+    @SerialName("created_at") val createdAt: String = ""
+) {
+    fun toDomain(): AdminReportItem = AdminReportItem(
+        id = id,
+        reporterId = reporterId,
+        reporterName = reporterName,
+        reportedId = reportedId,
+        reportedName = reportedName,
+        reason = reason,
+        details = details,
+        status = status,
+        createdAt = createdAt
+    )
+}
+
+@Serializable
+internal data class CpanelAdminPaymentDto(
+    @SerialName("order") val order: PaymentOrder,
+    @SerialName("user_name") val userName: String = "Peserta",
+    @SerialName("user_email") val userEmail: String = ""
+) {
+    fun toDomain(): AdminPaymentItem = AdminPaymentItem(
+        order = order,
+        userName = userName,
+        userEmail = userEmail
+    )
+}
+
+@Serializable
+internal data class CpanelAdminDashboardDto(
+    @SerialName("participants") val participants: List<Profile> = emptyList(),
+    @SerialName("participant_emails") val participantEmails: Map<String, String> = emptyMap(),
+    @SerialName("reports") val reports: List<CpanelAdminReportDto> = emptyList(),
+    @SerialName("payments") val payments: List<CpanelAdminPaymentDto> = emptyList(),
+    @SerialName("total_mutual_matches") val totalMutualMatches: Int = 0
+) {
+    fun toDomain(): AdminDashboardData = AdminDashboardData(
+        participants = participants,
+        participantEmails = participantEmails,
+        reports = reports.map { it.toDomain() },
+        payments = payments.map { it.toDomain() },
+        totalMutualMatches = totalMutualMatches
+    )
+}
+
 class CpanelApiSakinahRepository(
     private val apiClient: CpanelApiClient
 ) : SakinahRepository {
@@ -107,6 +165,10 @@ class CpanelApiSakinahRepository(
 
     override suspend fun signInDemoAccount(gender: String): Profile {
         throw UnsupportedOperationException("Akun demo cepat hanya tersedia dalam Mode Demo Lokal.")
+    }
+
+    override suspend fun signInDemoSuperAdmin(): Profile {
+        throw UnsupportedOperationException("Akun Super Admin demo hanya tersedia dalam Mode Demo Lokal.")
     }
 
     override suspend fun signOut() {
@@ -279,6 +341,35 @@ class CpanelApiSakinahRepository(
         return envelope?.profile
             ?: getCurrentProfile()
             ?: throw IllegalStateException("Gagal memuat ulang status keanggotaan Anda.")
+    }
+
+    override suspend fun fetchAdminDashboard(): AdminDashboardData {
+        val raw = apiClient.getJson("admin/dashboard", requireAuth = true)
+        return json.decodeFromString<CpanelAdminDashboardDto>(raw).toDomain()
+    }
+
+    override suspend fun adminUpdateParticipant(
+        userId: String,
+        isVerified: Boolean,
+        planTier: PlanTier,
+        isActive: Boolean
+    ): Profile {
+        val body = buildJsonObject {
+            put("user_id", userId)
+            put("is_verified", isVerified)
+            put("plan_tier", planTier.dbValue)
+            put("is_active", isActive)
+        }.toString()
+        val raw = apiClient.postJson("admin/participants/update", body, requireAuth = true)
+        return json.decodeFromString<Profile>(raw)
+    }
+
+    override suspend fun adminUpdateReportStatus(reportId: String, status: String) {
+        val body = buildJsonObject {
+            put("report_id", reportId)
+            put("status", status)
+        }.toString()
+        apiClient.postJson("admin/reports/update", body, requireAuth = true)
     }
 
     companion object {

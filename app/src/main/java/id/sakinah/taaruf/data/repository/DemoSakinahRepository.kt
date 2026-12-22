@@ -1,5 +1,8 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.AdminDashboardData
+import id.sakinah.taaruf.data.model.AdminPaymentItem
+import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BiodataMendalam
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.CiriKarakter
@@ -18,6 +21,7 @@ import id.sakinah.taaruf.data.model.QaAgama
 import id.sakinah.taaruf.data.model.QaNikah
 import id.sakinah.taaruf.data.model.QuotaExceededException
 import id.sakinah.taaruf.data.model.QuotaKind
+import id.sakinah.taaruf.data.model.ReportRecord
 import id.sakinah.taaruf.data.model.SignUpInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -39,11 +43,13 @@ class DemoSakinahRepository : SakinahRepository {
 
     private var currentUserId: String? = null
     private val credentials = mutableMapOf<String, Pair<String, String>>() // email -> (password, userId)
+    private val participantEmails = mutableMapOf<String, String>() // userId -> email
     private val profiles = mutableMapOf<String, Profile>()
     private val likes = mutableListOf<LikeRecord>()
     private val messages = mutableListOf<MessageRecord>()
     private val privateNotes = mutableMapOf<Pair<String, String>, PrivateNote>()
     private val blocks = mutableMapOf<String, MutableList<Pair<String, String>>>() // blockerId -> list(blockedId, blockedAt)
+    private val reports = mutableListOf<ReportRecord>()
     private val paymentOrders = mutableMapOf<String, MutableList<PaymentOrder>>()
     private val messageStream = MutableSharedFlow<MessageRecord>(extraBufferCapacity = 64)
 
@@ -646,10 +652,91 @@ class DemoSakinahRepository : SakinahRepository {
             )
         )
 
+        val superAdminId = "demo-super-admin"
+        profiles[superAdminId] = Profile(
+            id = superAdminId,
+            name = "Super Admin Sakinah",
+            role = "super_admin",
+            gender = "ikhwan",
+            age = 32,
+            city = "Jakarta",
+            job = "Pengelola & Verifikator Ta'aruf Sakinah",
+            bio = "Akun Super Admin untuk memantau seluruh data peserta, verifikasi biodata, moderasi laporan, dan pembayaran.",
+            lastActiveAt = nowIso(offsetMinutesAgo = 1),
+            isVerified = true,
+            isActive = false,
+            hideFullNameUntilMatch = false,
+            planTier = "vip",
+            createdAt = nowIso(offsetDaysAgo = 30)
+        )
+
         demoProfiles.forEach { profiles[it.id] = it }
 
         credentials["ikhwan@sakinah.id"] = "sakinah123" to ikhwanMeId
         credentials["akhwat@sakinah.id"] = "sakinah123" to akhwatMeId
+        credentials["admin@sakinah.id"] = "admin123" to superAdminId
+
+        participantEmails[ikhwanMeId] = "ikhwan@sakinah.id"
+        participantEmails[akhwatMeId] = "akhwat@sakinah.id"
+        participantEmails[akhwatMatchId] = "nadia.khairunnisa@contoh.id"
+        participantEmails[akhwatExplore1] = "hafshah.maulida@contoh.id"
+        participantEmails[akhwatExplore2] = "zahra.salsabila@contoh.id"
+        participantEmails[akhwatExplore3] = "fatimah.azzahra@contoh.id"
+        participantEmails[akhwatExplore4] = "maryam.syifa@contoh.id"
+        participantEmails[ikhwanMatchId] = "m.ridwan@contoh.id"
+        participantEmails[ikhwanExplore1] = "salman.alfarisi@contoh.id"
+        participantEmails[ikhwanExplore2] = "rizky.hidayatullah@contoh.id"
+        participantEmails[superAdminId] = "admin@sakinah.id"
+
+        // Sampel laporan moderasi & riwayat pembayaran agar Panel Super Admin langsung informatif
+        reports.add(
+            ReportRecord(
+                id = "rep-demo-1",
+                reporterId = ikhwanMeId,
+                reportedId = akhwatExplore4,
+                reason = "Identitas atau data profil diduga palsu",
+                details = "Mohon tim verifikasi membantu mengecek kelengkapan biodata peserta.",
+                status = "pending",
+                createdAt = nowIso(offsetHoursAgo = 4)
+            )
+        )
+
+        paymentOrders.getOrPut(akhwatMatchId) { mutableListOf() }.add(
+            PaymentOrder(
+                id = "ord-demo-1",
+                orderId = "SAKINAH-MEMBER-102941",
+                userId = akhwatMatchId,
+                targetTier = "member",
+                amount = 200_000,
+                status = "settlement",
+                paymentType = "qris",
+                createdAt = nowIso(offsetDaysAgo = 3)
+            )
+        )
+        paymentOrders.getOrPut(akhwatExplore1) { mutableListOf() }.add(
+            PaymentOrder(
+                id = "ord-demo-2",
+                orderId = "SAKINAH-VIP-883420",
+                userId = akhwatExplore1,
+                targetTier = "vip",
+                amount = 500_000,
+                status = "settlement",
+                paymentType = "bca_va",
+                createdAt = nowIso(offsetDaysAgo = 2)
+            )
+        )
+        paymentOrders.getOrPut(ikhwanExplore1) { mutableListOf() }.add(
+            PaymentOrder(
+                id = "ord-demo-3",
+                orderId = "SAKINAH-VIP-994112",
+                userId = ikhwanExplore1,
+                targetTier = "vip",
+                amount = 500_000,
+                status = "settlement",
+                paymentType = "qris",
+                createdAt = nowIso(offsetDaysAgo = 1)
+            )
+        )
 
         // Saling cocok awal untuk akun contoh agar tab Cocok & Obrolan bisa langsung dicoba
         likes.add(LikeRecord("like-1", ikhwanMeId, akhwatMatchId, nowIso(offsetHoursAgo = 6)))
@@ -720,7 +807,7 @@ class DemoSakinahRepository : SakinahRepository {
         val normalized = email.trim().lowercase()
         val entry = credentials[normalized]
             ?: throw IllegalArgumentException(
-                "Email belum terdaftar di Mode Demo. Gunakan ikhwan@sakinah.id / akhwat@sakinah.id (sandi: sakinah123) atau daftar akun baru."
+                "Email belum terdaftar di Mode Demo. Gunakan ikhwan@sakinah.id / akhwat@sakinah.id (sandi: sakinah123) atau admin@sakinah.id (sandi: admin123)."
             )
         if (entry.first != password) {
             throw IllegalArgumentException("Kata sandi tidak sesuai.")
@@ -741,6 +828,7 @@ class DemoSakinahRepository : SakinahRepository {
         val profile = Profile(
             id = newId,
             name = input.name.trim(),
+            role = "user",
             gender = input.gender.dbValue,
             age = input.age,
             city = input.city,
@@ -753,10 +841,13 @@ class DemoSakinahRepository : SakinahRepository {
         )
         profiles[newId] = profile
         credentials[normalized] = input.password to newId
+        participantEmails[newId] = normalized
         currentUserId = newId
 
         // Agar pengguna baru di Mode Demo dapat langsung mencoba fitur Saling Cocok pada salah satu calon
-        val autoLiker = profiles.values.firstOrNull { it.genderEnum == input.gender.opposite() }
+        val autoLiker = profiles.values.firstOrNull {
+            !it.isSuperAdmin && it.genderEnum == input.gender.opposite()
+        }
         if (autoLiker != null) {
             likes.add(LikeRecord("like-auto-${UUID.randomUUID()}", autoLiker.id, newId, now))
         }
@@ -771,6 +862,13 @@ class DemoSakinahRepository : SakinahRepository {
         } else {
             "demo-ikhwan-1"
         }
+        touchLastActive()
+        return requireActiveProfile()
+    }
+
+    override suspend fun signInDemoSuperAdmin(): Profile {
+        delay(150)
+        currentUserId = "demo-super-admin"
         touchLastActive()
         return requireActiveProfile()
     }
@@ -809,12 +907,14 @@ class DemoSakinahRepository : SakinahRepository {
 
     override suspend fun fetchExploreCandidates(): List<Profile> {
         val me = requireActiveProfile()
+        if (me.isSuperAdmin) return emptyList()
         val opposite = me.genderEnum.opposite()
         val alreadyLiked = likes.filter { it.fromUserId == me.id }.map { it.toUserId }.toSet()
 
         return profiles.values
             .filter { candidate ->
-                candidate.id != me.id &&
+                !candidate.isSuperAdmin &&
+                    candidate.id != me.id &&
                     candidate.genderEnum == opposite &&
                     candidate.isActive &&
                     candidate.id !in alreadyLiked &&
@@ -979,7 +1079,19 @@ class DemoSakinahRepository : SakinahRepository {
 
     override suspend fun reportUser(targetUserId: String, reason: String, details: String) {
         delay(200)
-        // Laporan tercatat aman pada simulasi Mode Demo
+        val me = requireActiveProfile()
+        reports.add(
+            0,
+            ReportRecord(
+                id = "rep-${UUID.randomUUID().toString().take(8)}",
+                reporterId = me.id,
+                reportedId = targetUserId,
+                reason = reason,
+                details = details.trim(),
+                status = "pending",
+                createdAt = nowIso()
+            )
+        )
     }
 
     override suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse {
@@ -1042,5 +1154,87 @@ class DemoSakinahRepository : SakinahRepository {
             }
         }
         return requireActiveProfile()
+    }
+
+    override suspend fun fetchAdminDashboard(): AdminDashboardData {
+        val me = requireActiveProfile()
+        if (!me.isSuperAdmin) {
+            throw IllegalAccessException("Akses ditolak: akun Anda bukan Super Admin.")
+        }
+
+        val participants = profiles.values
+            .filter { !it.isSuperAdmin }
+            .sortedByDescending { it.createdAt }
+
+        val reportItems = reports.map { r ->
+            AdminReportItem(
+                id = r.id,
+                reporterId = r.reporterId,
+                reporterName = profiles[r.reporterId]?.name ?: "Peserta",
+                reportedId = r.reportedId,
+                reportedName = profiles[r.reportedId]?.name ?: "Peserta",
+                reason = r.reason,
+                details = r.details,
+                status = r.status,
+                createdAt = r.createdAt
+            )
+        }
+
+        val allPayments = paymentOrders.values
+            .flatten()
+            .sortedByDescending { it.createdAt }
+            .map { order ->
+                AdminPaymentItem(
+                    order = order,
+                    userName = profiles[order.userId]?.name ?: "Peserta",
+                    userEmail = participantEmails[order.userId].orEmpty()
+                )
+            }
+
+        val likePairs = likes.map { it.fromUserId to it.toUserId }.toSet()
+        val mutualCount = likePairs.count { (a, b) -> a < b && (b to a) in likePairs }
+
+        return AdminDashboardData(
+            participants = participants,
+            participantEmails = participantEmails.toMap(),
+            reports = reportItems,
+            payments = allPayments,
+            totalMutualMatches = mutualCount
+        )
+    }
+
+    override suspend fun adminUpdateParticipant(
+        userId: String,
+        isVerified: Boolean,
+        planTier: PlanTier,
+        isActive: Boolean
+    ): Profile {
+        val me = requireActiveProfile()
+        if (!me.isSuperAdmin) {
+            throw IllegalAccessException("Akses ditolak: hanya Super Admin yang dapat mengelola akun peserta.")
+        }
+        val target = profiles[userId]
+            ?: throw IllegalArgumentException("Peserta tidak ditemukan.")
+        if (target.isSuperAdmin) {
+            throw IllegalArgumentException("Akun Super Admin tidak dapat diubah dari daftar peserta.")
+        }
+        val updated = target.copy(
+            isVerified = isVerified,
+            planTier = planTier.dbValue,
+            isActive = isActive
+        )
+        profiles[userId] = updated
+        return updated
+    }
+
+    override suspend fun adminUpdateReportStatus(reportId: String, status: String) {
+        val me = requireActiveProfile()
+        if (!me.isSuperAdmin) {
+            throw IllegalAccessException("Akses ditolak: hanya Super Admin yang dapat memperbarui laporan.")
+        }
+        val idx = reports.indexOfFirst { it.id == reportId }
+        if (idx >= 0) {
+            reports[idx] = reports[idx].copy(status = status)
+        }
     }
 }

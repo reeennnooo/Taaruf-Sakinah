@@ -1,6 +1,7 @@
 -- =============================================================================
 -- SAKINAH — Aplikasi Ta'aruf & Biro Jodoh Islami Multi-User
 -- Skema Database PostgreSQL + Row-Level Security (RLS) + Trigger + Realtime
+-- Termasuk dukungan peran Super Admin untuk melihat & mengelola seluruh peserta.
 -- Jalankan seluruh skrip ini melalui Supabase SQL Editor.
 -- =============================================================================
 
@@ -13,6 +14,7 @@ create extension if not exists pgcrypto;
 create table if not exists public.profiles (
     id uuid primary key references auth.users(id) on delete cascade,
     name text not null check (char_length(trim(name)) >= 2 and char_length(name) <= 80),
+    role text not null default 'user' check (role in ('user', 'super_admin')),
     gender text not null check (gender in ('ikhwan', 'akhwat')),
     age integer not null check (age >= 15 and age <= 60),
     city text not null check (char_length(trim(city)) >= 2),
@@ -32,6 +34,11 @@ create table if not exists public.profiles (
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
+
+-- Pastikan kolom role tersedia bila tabel sudah dibuat sebelumnya
+alter table public.profiles
+    add column if not exists role text not null default 'user'
+    check (role in ('user', 'super_admin'));
 
 create table if not exists public.likes (
     id uuid primary key default gen_random_uuid(),
@@ -113,7 +120,7 @@ create table if not exists public.payment_orders (
 -- -----------------------------------------------------------------------------
 
 create index if not exists idx_profiles_explore
-    on public.profiles (gender, is_active, last_active_at desc);
+    on public.profiles (role, gender, is_active, last_active_at desc);
 
 create index if not exists idx_profiles_city_age
     on public.profiles (city, age);
@@ -137,8 +144,23 @@ create index if not exists idx_payment_orders_user
     on public.payment_orders (user_id, created_at desc);
 
 -- -----------------------------------------------------------------------------
--- 3. FUNGSI PEMBANTU & RPC KEAMANAN SERVER
+-- 3. FUNGSI PEMBANTU & RPC KEAMANAN SERVER (TERMASUK SUPER ADMIN)
 -- -----------------------------------------------------------------------------
+
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+    select exists (
+        select 1
+        from public.profiles p
+        where p.id = auth.uid()
+          and p.role = 'super_admin'
+    );
+$$;
 
 create or replace function public.is_blocked_between(user_a uuid, user_b uuid)
 returns boolean
@@ -221,8 +243,105 @@ as $$
     order by b.created_at desc;
 $$;
 
+-- RPC khusus Super Admin: mengambil email peserta dari auth.users
+create or replace function public.admin_get_participant_emails()
+returns table (
+    user_id uuid,
+    email text
+)
+language plpgsql
+stable
+security definer
+set search_path = public, auth
+as $$
+begin
+    if not public.is_super_admin() then
+        raise exception 'Akses ditolak: hanya Super Admin yang dapat melihat email peserta.'
+            using errcode = '42501';
+    end if;
+
+    return query
+    select u.id as user_id, coalesce(u.email, '')::text as email
+    from auth.users u
+    join public.profiles p on p.id = u.id
+    where p.role = 'user';
+end;
+$$;
+
+-- RPC khusus Super Admin: memperbarui verifikasi, paket, dan status aktif peserta
+create or replace function public.admin_update_participant(
+    p_user_id uuid,
+    p_is_verified boolean,
+    p_plan_tier text,
+    p_is_active boolean
+)
+returns public.profiles
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_updated public.profiles;
+begin
+    if not public.is_super_admin() then
+        raise exception 'Akses ditolak: hanya Super Admin yang dapat mengelola akun peserta.'
+            using errcode = '42501';
+    end if;
+
+    if p_plan_tier not in ('free', 'member', 'vip') then
+        raise exception 'Paket keanggotaan tidak valid: %', p_plan_tier;
+    end if;
+
+    update public.profiles
+    set
+        is_verified = p_is_verified,
+        plan_tier = p_plan_tier,
+        is_active = p_is_active,
+        updated_at = now()
+    where id = p_user_id
+      and role = 'user'
+    returning * into v_updated;
+
+    if v_updated.id is null then
+        raise exception 'Data peserta tidak ditemukan.';
+    end if;
+
+    return v_updated;
+end;
+$$;
+
+-- RPC khusus Super Admin: memperbarui status laporan moderasi
+create or replace function public.admin_resolve_report(
+    p_report_id uuid,
+    p_status text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    if not public.is_super_admin() then
+        raise exception 'Akses ditolak: hanya Super Admin yang dapat menindaklanjuti laporan.'
+            using errcode = '42501';
+    end if;
+
+    if p_status not in ('pending', 'reviewed', 'resolved') then
+        raise exception 'Status laporan tidak valid: %', p_status;
+    end if;
+
+    update public.reports
+    set status = p_status
+    where id = p_report_id;
+end;
+$$;
+
+grant execute on function public.is_super_admin() to authenticated;
 grant execute on function public.touch_last_active() to authenticated;
 grant execute on function public.get_my_blocked_users() to authenticated;
+grant execute on function public.admin_get_participant_emails() to authenticated;
+grant execute on function public.admin_update_participant(uuid, boolean, text, boolean) to authenticated;
+grant execute on function public.admin_resolve_report(uuid, text) to authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 4. TRIGGER SERVER (PROTEKSI PRIVILEGE & PENEGAKAN KUOTA)
@@ -245,12 +364,17 @@ as $$
 declare
     v_role text := coalesce(current_setting('role', true), '');
 begin
-    -- Hanya service_role (Edge Functions / admin server) yang boleh mengubah plan_tier & is_verified
+    -- Hanya service_role / fungsi security definer server yang boleh mengubah role, plan_tier, & is_verified
     if v_role <> 'service_role' and current_user not in ('postgres', 'supabase_admin') then
         if tg_op = 'INSERT' then
+            new.role := 'user';
             new.plan_tier := 'free';
             new.is_verified := false;
         elsif tg_op = 'UPDATE' then
+            if new.role is distinct from old.role then
+                raise exception 'Perubahan peran akun hanya dapat dilakukan melalui administrator database.'
+                    using errcode = '42501';
+            end if;
             if new.plan_tier is distinct from old.plan_tier then
                 raise exception 'Perubahan paket keanggotaan hanya dapat dilakukan melalui verifikasi pembayaran server.'
                     using errcode = '42501';
@@ -282,8 +406,10 @@ as $$
 declare
     v_from_gender text;
     v_from_tier text;
+    v_from_role text;
     v_to_gender text;
     v_to_active boolean;
+    v_to_role text;
     v_like_count integer;
     v_max_likes integer;
 begin
@@ -296,16 +422,20 @@ begin
             using errcode = '42501';
     end if;
 
-    select gender, plan_tier into v_from_gender, v_from_tier
+    select gender, plan_tier, role into v_from_gender, v_from_tier, v_from_role
     from public.profiles
     where id = new.from_user_id;
 
-    select gender, is_active into v_to_gender, v_to_active
+    select gender, is_active, role into v_to_gender, v_to_active, v_to_role
     from public.profiles
     where id = new.to_user_id;
 
     if v_from_gender is null or v_to_gender is null then
         raise exception 'Profil tidak ditemukan.';
+    end if;
+
+    if v_from_role <> 'user' or v_to_role <> 'user' then
+        raise exception 'Akun Super Admin tidak ikut serta dalam daftar ta''aruf.';
     end if;
 
     if v_from_gender = v_to_gender then
@@ -428,15 +558,17 @@ alter table public.blocks enable row level security;
 alter table public.reports enable row level security;
 alter table public.payment_orders enable row level security;
 
--- PROFILES
+-- PROFILES (Super Admin dapat melihat seluruh data peserta; peserta biasa hanya melihat role='user' yang tidak diblokir)
 drop policy if exists "profiles_select_visible" on public.profiles;
 create policy "profiles_select_visible"
     on public.profiles for select
     to authenticated
     using (
         id = auth.uid()
+        or public.is_super_admin()
         or (
-            not public.is_blocked_between(auth.uid(), id)
+            role = 'user'
+            and not public.is_blocked_between(auth.uid(), id)
             and (
                 is_active = true
                 or public.is_mutual_match(auth.uid(), id)
@@ -461,14 +593,17 @@ create policy "profiles_update_own"
     using (id = auth.uid())
     with check (id = auth.uid());
 
--- LIKES
+-- LIKES (Super Admin dapat melihat data kecocokan untuk statistik dashboard)
 drop policy if exists "likes_select_own_unblocked" on public.likes;
 create policy "likes_select_own_unblocked"
     on public.likes for select
     to authenticated
     using (
-        (from_user_id = auth.uid() or to_user_id = auth.uid())
-        and not public.is_blocked_between(from_user_id, to_user_id)
+        public.is_super_admin()
+        or (
+            (from_user_id = auth.uid() or to_user_id = auth.uid())
+            and not public.is_blocked_between(from_user_id, to_user_id)
+        )
     );
 
 drop policy if exists "likes_insert_own" on public.likes;
@@ -506,7 +641,7 @@ create policy "messages_insert_mutual_unblocked"
         and not public.is_blocked_between(sender_id, receiver_id)
     );
 
--- PRIVATE NOTES (hanya bisa diakses pemiliknya sendiri)
+-- PRIVATE NOTES (tetap rahasia: hanya bisa diakses pemiliknya sendiri)
 drop policy if exists "private_notes_select_owner" on public.private_notes;
 create policy "private_notes_select_owner"
     on public.private_notes for select
@@ -537,7 +672,7 @@ drop policy if exists "blocks_select_own" on public.blocks;
 create policy "blocks_select_own"
     on public.blocks for select
     to authenticated
-    using (blocker_id = auth.uid());
+    using (blocker_id = auth.uid() or public.is_super_admin());
 
 drop policy if exists "blocks_insert_own" on public.blocks;
 create policy "blocks_insert_own"
@@ -551,12 +686,12 @@ create policy "blocks_delete_own"
     to authenticated
     using (blocker_id = auth.uid());
 
--- REPORTS
+-- REPORTS (Super Admin dapat melihat & menindaklanjuti seluruh laporan)
 drop policy if exists "reports_select_own" on public.reports;
 create policy "reports_select_own"
     on public.reports for select
     to authenticated
-    using (reporter_id = auth.uid());
+    using (reporter_id = auth.uid() or public.is_super_admin());
 
 drop policy if exists "reports_insert_own" on public.reports;
 create policy "reports_insert_own"
@@ -564,12 +699,19 @@ create policy "reports_insert_own"
     to authenticated
     with check (reporter_id = auth.uid());
 
--- PAYMENT ORDERS (klien hanya boleh membaca riwayat miliknya sendiri; mutasi hanya dari Edge Function)
+drop policy if exists "reports_update_super_admin" on public.reports;
+create policy "reports_update_super_admin"
+    on public.reports for update
+    to authenticated
+    using (public.is_super_admin())
+    with check (public.is_super_admin());
+
+-- PAYMENT ORDERS (Super Admin dapat memantau seluruh transaksi; mutasi hanya dari Edge Function)
 drop policy if exists "payment_orders_select_own" on public.payment_orders;
 create policy "payment_orders_select_own"
     on public.payment_orders for select
     to authenticated
-    using (user_id = auth.uid());
+    using (user_id = auth.uid() or public.is_super_admin());
 
 -- -----------------------------------------------------------------------------
 -- 6. AKTIFKAN REALTIME UNTUK TABEL MESSAGES
@@ -590,3 +732,13 @@ begin
     end if;
 end
 $$;
+
+-- -----------------------------------------------------------------------------
+-- 7. CARA MENJADIKAN AKUN SEBAGAI SUPER ADMIN (JALANKAN DI SQL EDITOR)
+-- -----------------------------------------------------------------------------
+-- 1) Daftarkan akun terlebih dahulu dari aplikasi Sakinah (mis. admin@sakinah.id).
+-- 2) Jalankan perintah SQL di bawah ini pada Supabase SQL Editor:
+--
+-- update public.profiles
+-- set role = 'super_admin', is_verified = true, is_active = false
+-- where id = (select id from auth.users where email = 'admin@sakinah.id');

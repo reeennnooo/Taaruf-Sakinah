@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -91,7 +92,8 @@ fun AuthScreen(
         age: Int,
         city: String
     ) -> Unit,
-    onSignInDemo: (Gender) -> Unit
+    onSignInDemo: (Gender) -> Unit,
+    onSignInDemoSuperAdmin: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Masuk, 1 = Daftar
     var email by rememberSaveable { mutableStateOf("") }
@@ -166,7 +168,7 @@ fun AuthScreen(
                         color = SakinahTealDark
                     )
                     Text(
-                        text = "CPANEL_API_URL dan SUPABASE_URL tidak diatur pada local.properties. Anda dapat mencoba seluruh fitur Sakinah secara instan menggunakan akun demo di bawah ini atau mendaftar secara lokal.",
+                        text = "CPANEL_API_URL dan SUPABASE_URL belum diisi pada local.properties. Coba cepat sebagai peserta atau Super Admin (admin@sakinah.id / admin123) untuk melihat seluruh data peserta.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SakinahTealDark
                     )
@@ -192,6 +194,21 @@ fun AuthScreen(
                         ) {
                             Text("Coba Akhwat", color = SakinahRose)
                         }
+                    }
+                    Button(
+                        onClick = onSignInDemoSuperAdmin,
+                        enabled = !isLoading,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SakinahTeal)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Masuk sebagai Super Admin")
                     }
                 }
             }

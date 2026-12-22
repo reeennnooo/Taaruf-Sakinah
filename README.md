@@ -34,6 +34,12 @@
    - **Daftar VIP (Rp 500.000)**: pilihan calon & obrolan tanpa batas.
    - Pembayaran melalui Edge Function `create-midtrans-payment` → Chrome Custom Tabs (Midtrans Snap QRIS/VA), verifikasi otomatis melalui `midtrans-webhook`, riwayat `payment_orders`, serta tombol **Cek Status Bayar**.
 
+6. **Akun & Panel Super Admin**
+   - Melihat **seluruh data peserta ta'aruf** (Ikhwan & Akhwat, aktif maupun nonaktif, nama lengkap asli, email, dan seluruh 4 bagian biodata + fitur salin CV).
+   - Filter cepat berdasarkan pencarian kata kunci, jenis kelamin, 47 kota, paket keanggotaan, dan status verifikasi.
+   - Mengelola status peserta secara aman lewat RPC server (`Terverifikasi`, paket `Gratis/Member/VIP`, dan status aktif di Jelajahi).
+   - Memantau & menindaklanjuti **Laporan Moderasi** serta **Riwayat Pembayaran** lintas peserta (sementara catatan istikharah pribadi `private_notes` tetap terjaga rahasia khusus pemiliknya).
+
 ---
 
 ## Panduan Konfigurasi Backend cPanel (Aktif Bawaan)
@@ -45,6 +51,7 @@ Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui P
 - **Database MariaDB cPanel:** `cph3vtb8882_sakinah` (9 tabel: `users`, `sessions`, `profiles`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`)
 - **Kode Backend di Repo:**
   - Skema SQL MariaDB/MySQL: [`cpanel-backend/schema-mysql.sql`](cpanel-backend/schema-mysql.sql)
+  - Migrasi Super Admin MariaDB/MySQL: [`cpanel-backend/super-admin-migration-mysql.sql`](cpanel-backend/super-admin-migration-mysql.sql)
   - REST API PHP 8.1: [`cpanel-backend/public/index.php`](cpanel-backend/public/index.php) & [`cpanel-backend/public/.htaccess`](cpanel-backend/public/.htaccess)
   - Contoh konfigurasi privat server: [`cpanel-backend/config.example.php`](cpanel-backend/config.example.php)
 - **Konfigurasi Privat di Server cPanel:** `/home/cph3vtb8882/sakinah_config.php` (`chmod 600`, berada di luar `public_html`).
@@ -53,6 +60,18 @@ Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui P
     https://tokobukusahabatnabi.web-id.id/sakinah-api/payments/midtrans-webhook
     ```
 
+### Mengaktifkan Akun Super Admin di cPanel (MariaDB + PHP)
+1. Unggah berkas [`cpanel-backend/public/index.php`](cpanel-backend/public/index.php) terbaru ke folder `sakinah-api` di hosting cPanel Anda.
+2. Jalankan migrasi [`cpanel-backend/super-admin-migration-mysql.sql`](cpanel-backend/super-admin-migration-mysql.sql) melalui **phpMyAdmin** pada database `cph3vtb8882_sakinah` (untuk menambahkan kolom `role`).
+3. Daftarkan akun admin melalui layar **Daftar Baru** di aplikasi Sakinah (misalnya `admin@sakinah.id`), lalu jalankan perintah SQL berikut di **phpMyAdmin**:
+   ```sql
+   UPDATE profiles p
+   INNER JOIN users u ON u.id = p.id
+   SET p.role = 'super_admin', p.is_verified = 1, p.is_active = 0
+   WHERE u.email = 'admin@sakinah.id';
+   ```
+4. Masuk kembali dengan akun tersebut di aplikasi Sakinah — aplikasi akan otomatis menampilkan **Panel Super Admin** berisi seluruh data peserta ta'aruf, biodata 4 bagian lengkap, laporan moderasi, dan riwayat pembayaran.
+
 ### Override URL di Proyek Android (`local.properties`)
 Secara bawaan `app/build.gradle.kts` otomatis mengarah ke `https://tokobukusahabatnabi.web-id.id/sakinah-api`. Jika ingin mengganti URL backend atau mencoba Mode Demo Lokal, salin [`local.properties.example`](local.properties.example) menjadi `local.properties`:
 
@@ -60,7 +79,7 @@ Secara bawaan `app/build.gradle.kts` otomatis mengarah ke `https://tokobukusahab
 CPANEL_API_URL=https://tokobukusahabatnabi.web-id.id/sakinah-api
 ```
 
-> **Mode Demo Lokal**: Isi `CPANEL_API_URL=` (kosong) dan biarkan `SUPABASE_URL=` kosong di `local.properties` agar aplikasi berjalan dalam Mode Demo Lokal.
+> **Mode Demo Lokal**: Isi `CPANEL_API_URL=` (kosong) dan biarkan `SUPABASE_URL=` kosong di `local.properties` agar aplikasi berjalan dalam Mode Demo Lokal lengkap dengan tombol masuk cepat **Ikhwan**, **Akhwat**, dan **Super Admin** (`admin@sakinah.id` / `admin123`).
 
 ---
 
@@ -69,7 +88,18 @@ CPANEL_API_URL=https://tokobukusahabatnabi.web-id.id/sakinah-api
 ### 1. Menyiapkan Database Supabase
 1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).
 2. Buka menu **SQL Editor**, salin seluruh isi berkas [`supabase/sakinah-schema.sql`](supabase/sakinah-schema.sql), lalu klik **Run**.
-3. Skrip tersebut otomatis membuat 7 tabel (`profiles`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`), mengaktifkan **RLS**, membuat trigger keamanan server (proteksi `plan_tier`/`is_verified`, kuota pilihan & pesan, pemblokiran), RPC `touch_last_active()` dan `get_my_blocked_users()`, serta mengaktifkan **Supabase Realtime** untuk tabel `messages`.
+   *(Jika Anda sebelumnya sudah menjalankan skema versi awal, cukup jalankan [`supabase/sakinah-super-admin-migration.sql`](supabase/sakinah-super-admin-migration.sql) untuk menambahkan peran Super Admin.)*
+3. Skrip tersebut otomatis membuat 7 tabel (`profiles` dengan kolom `role`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`), mengaktifkan **RLS**, membuat trigger keamanan server (proteksi `role`/`plan_tier`/`is_verified`, kuota pilihan & pesan, pemblokiran), RPC `touch_last_active()`, `get_my_blocked_users()`, serta RPC khusus Super Admin (`admin_get_participant_emails`, `admin_update_participant`, `admin_resolve_report`), dan mengaktifkan **Supabase Realtime** untuk tabel `messages`.
+
+### 1b. Menjadikan Akun sebagai Super Admin (Supabase)
+1. Daftarkan akun admin terlebih dahulu melalui layar **Daftar Baru** di aplikasi Sakinah (misalnya `admin@sakinah.id`).
+2. Jalankan perintah berikut di **Supabase SQL Editor**:
+   ```sql
+   update public.profiles
+   set role = 'super_admin', is_verified = true, is_active = false
+   where id = (select id from auth.users where email = 'admin@sakinah.id');
+   ```
+3. Masuk kembali menggunakan akun tersebut di aplikasi Sakinah — aplikasi akan otomatis membuka **Panel Super Admin**.
 
 ### 2. Deploy Edge Functions & Kredensial Midtrans
 1. Dapatkan **Server Key** dari [Midtrans Dashboard](https://dashboard.midtrans.com/) (Sandbox atau Production).
@@ -104,7 +134,7 @@ SUPABASE_URL=https://<PROJECT_REF_ANDA>.supabase.co
 SUPABASE_ANON_KEY=<SUPABASE_ANON_KEY_ANDA>
 ```
 
-> **Mode Demo Lokal**: Jika `SUPABASE_URL` atau `SUPABASE_ANON_KEY` dibiarkan kosong, aplikasi otomatis berjalan dalam **Mode Demo Lokal** lengkap dengan profil contoh Ikhwan & Akhwat, fitur cocok, obrolan, catatan pribadi, serta simulasi upgrade paket Midtrans agar aplikasi langsung bisa dibuka dan diuji di emulator Android.
+> **Mode Demo Lokal**: Jika `SUPABASE_URL` atau `SUPABASE_ANON_KEY` dibiarkan kosong, aplikasi otomatis berjalan dalam **Mode Demo Lokal** lengkap dengan tombol masuk cepat **Ikhwan**, **Akhwat**, dan **Super Admin** (`admin@sakinah.id` / `admin123`) agar seluruh fitur peserta maupun dasbor Super Admin dapat langsung diuji di emulator/HP Android.
 
 ---
 

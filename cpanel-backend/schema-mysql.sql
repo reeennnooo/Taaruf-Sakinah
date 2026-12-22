@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS profiles (
     id CHAR(36) NOT NULL,
     name VARCHAR(80) NOT NULL,
+    role ENUM('user', 'super_admin') NOT NULL DEFAULT 'user',
     gender ENUM('ikhwan', 'akhwat') NOT NULL,
     age TINYINT UNSIGNED NOT NULL,
     city VARCHAR(100) NOT NULL,
@@ -58,7 +59,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    KEY idx_profiles_explore (gender, is_active, last_active_at),
+    KEY idx_profiles_explore (role, gender, is_active, last_active_at),
     KEY idx_profiles_city_age (city, age),
     CONSTRAINT fk_profiles_user
         FOREIGN KEY (id) REFERENCES users (id) ON DELETE CASCADE,

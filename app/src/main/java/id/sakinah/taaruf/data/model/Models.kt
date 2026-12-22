@@ -15,6 +15,16 @@ enum class Gender(val dbValue: String, val label: String) {
     }
 }
 
+enum class UserRole(val dbValue: String, val label: String) {
+    USER("user", "Peserta"),
+    SUPER_ADMIN("super_admin", "Super Admin");
+
+    companion object {
+        fun fromDb(value: String): UserRole =
+            if (value.equals("super_admin", ignoreCase = true)) SUPER_ADMIN else USER
+    }
+}
+
 enum class PlanTier(
     val dbValue: String,
     val title: String,
@@ -152,6 +162,7 @@ data class QaNikah(
 data class Profile(
     @SerialName("id") val id: String,
     @SerialName("name") val name: String,
+    @SerialName("role") val role: String = "user",
     @SerialName("gender") val gender: String,
     @SerialName("age") val age: Int,
     @SerialName("city") val city: String,
@@ -172,6 +183,8 @@ data class Profile(
 ) {
     val genderEnum: Gender get() = Gender.fromDb(gender)
     val planEnum: PlanTier get() = PlanTier.fromDb(planTier)
+    val roleEnum: UserRole get() = UserRole.fromDb(role)
+    val isSuperAdmin: Boolean get() = roleEnum == UserRole.SUPER_ADMIN
 
     /**
      * Jika peserta mengaktifkan privasi sembunyikan nama lengkap sebelum saling cocok,
@@ -356,6 +369,63 @@ data class MatchSummary(
 data class LikeActionResult(
     val isMutualMatch: Boolean,
     val targetProfile: Profile
+)
+
+@Serializable
+data class ReportRecord(
+    @SerialName("id") val id: String = "",
+    @SerialName("reporter_id") val reporterId: String,
+    @SerialName("reported_id") val reportedId: String,
+    @SerialName("reason") val reason: String,
+    @SerialName("details") val details: String = "",
+    @SerialName("status") val status: String = "pending",
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class AdminParticipantEmail(
+    @SerialName("user_id") val userId: String,
+    @SerialName("email") val email: String
+)
+
+@Serializable
+data class AdminUpdateParticipantParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_is_verified") val isVerified: Boolean,
+    @SerialName("p_plan_tier") val planTier: String,
+    @SerialName("p_is_active") val isActive: Boolean
+)
+
+@Serializable
+data class AdminResolveReportParams(
+    @SerialName("p_report_id") val reportId: String,
+    @SerialName("p_status") val status: String
+)
+
+data class AdminReportItem(
+    val id: String,
+    val reporterId: String,
+    val reporterName: String,
+    val reportedId: String,
+    val reportedName: String,
+    val reason: String,
+    val details: String,
+    val status: String,
+    val createdAt: String
+)
+
+data class AdminPaymentItem(
+    val order: PaymentOrder,
+    val userName: String,
+    val userEmail: String
+)
+
+data class AdminDashboardData(
+    val participants: List<Profile>,
+    val participantEmails: Map<String, String>,
+    val reports: List<AdminReportItem>,
+    val payments: List<AdminPaymentItem>,
+    val totalMutualMatches: Int
 )
 
 class QuotaExceededException(val kind: QuotaKind, message: String) : Exception(message)

@@ -1,5 +1,6 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.AdminDashboardData
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.MatchSummary
@@ -21,6 +22,7 @@ interface SakinahRepository {
     suspend fun signIn(email: String, password: String): Profile
     suspend fun signUp(input: SignUpInput): Profile
     suspend fun signInDemoAccount(gender: String): Profile
+    suspend fun signInDemoSuperAdmin(): Profile
     suspend fun signOut()
 
     // Status Aktivitas
@@ -56,4 +58,14 @@ interface SakinahRepository {
     suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse
     suspend fun fetchPaymentOrders(): List<PaymentOrder>
     suspend fun checkPaymentStatus(orderId: String? = null): Profile
+
+    // Panel Super Admin
+    suspend fun fetchAdminDashboard(): AdminDashboardData
+    suspend fun adminUpdateParticipant(
+        userId: String,
+        isVerified: Boolean,
+        planTier: PlanTier,
+        isActive: Boolean
+    ): Profile
+    suspend fun adminUpdateReportStatus(reportId: String, status: String)
 }

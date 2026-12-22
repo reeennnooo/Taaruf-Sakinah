@@ -2,6 +2,7 @@ package id.sakinah.taaruf
 
 import id.sakinah.taaruf.data.model.BiodataMendalam
 import id.sakinah.taaruf.data.model.CiriKarakter
+import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.QaAgama
@@ -10,16 +11,20 @@ import id.sakinah.taaruf.data.model.QuranDetail
 import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.data.remote.CpanelErrorEnvelope
 import id.sakinah.taaruf.data.remote.SupabaseClientProvider
+import id.sakinah.taaruf.data.repository.CpanelAdminDashboardDto
 import id.sakinah.taaruf.data.repository.CpanelAuthResponse
 import id.sakinah.taaruf.data.repository.CpanelMatchSummaryDto
+import id.sakinah.taaruf.data.repository.DemoSakinahRepository
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.domain.CvFormatter
+import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -156,6 +161,7 @@ class SakinahDomainTest {
               "profile": {
                 "id": "a983ee44-37c6-496b-9d19-9eb66e197462",
                 "name": "Ahmad Fauzan",
+                "role": "user",
                 "gender": "ikhwan",
                 "age": 28,
                 "city": "Bandung",
@@ -230,5 +236,119 @@ class SakinahDomainTest {
             """{"error":"QUOTA_MESSAGES_EXCEEDED: Kuota pesan habis.","code":"QUOTA_MESSAGES_EXCEEDED"}"""
         )
         assertEquals("QUOTA_MESSAGES_EXCEEDED", err.code)
+    }
+
+    @Test
+    fun superAdmin_canViewAllParticipantsAndManageAccounts() = runBlocking {
+        val repo = DemoSakinahRepository()
+
+        // Masuk sebagai Super Admin melalui kredensial admin demo
+        val admin = repo.signIn("admin@sakinah.id", "admin123")
+        assertTrue(admin.isSuperAdmin)
+
+        val dashboard = repo.fetchAdminDashboard()
+        assertTrue(dashboard.participants.any { it.genderEnum == Gender.IKHWAN })
+        assertTrue(dashboard.participants.any { it.genderEnum == Gender.AKHWAT })
+        assertTrue(dashboard.participants.none { it.isSuperAdmin })
+        assertTrue(dashboard.participantEmails.isNotEmpty())
+        assertTrue(dashboard.reports.isNotEmpty())
+        assertTrue(dashboard.payments.isNotEmpty())
+
+        // Super Admin dapat memverifikasi dan memperbarui paket peserta
+        val unverifiedTarget = dashboard.participants.first { !it.isVerified }
+        val updated = repo.adminUpdateParticipant(
+            userId = unverifiedTarget.id,
+            isVerified = true,
+            planTier = PlanTier.MEMBER,
+            isActive = false
+        )
+        assertTrue(updated.isVerified)
+        assertEquals(PlanTier.MEMBER, updated.planEnum)
+        assertFalse(updated.isActive)
+
+        // Peserta biasa tidak boleh mengakses dashboard Super Admin & tidak melihat Super Admin di Explore
+        repo.signInDemoAccount("ikhwan")
+        val candidates = repo.fetchExploreCandidates()
+        assertTrue(candidates.none { it.isSuperAdmin })
+
+        try {
+            repo.fetchAdminDashboard()
+            fail("Peserta biasa seharusnya tidak dapat mengakses dashboard Super Admin")
+        } catch (_: IllegalAccessException) {
+            // Diharapkan ditolak
+        }
+    }
+
+    @Test
+    fun cpanelAdminDashboardJson_deserializesCorrectly() {
+        val json = SupabaseClientProvider.json
+        val raw = """
+            {
+              "participants": [
+                {
+                  "id": "u-1",
+                  "name": "Nadia Khairunnisa",
+                  "role": "user",
+                  "gender": "akhwat",
+                  "age": 25,
+                  "city": "Bandung",
+                  "interests": ["Kajian Islam"],
+                  "ciri_karakter": {},
+                  "quran_detail": {},
+                  "biodata": {},
+                  "qa_agama": {},
+                  "qa_nikah": {},
+                  "last_active_at": "2026-12-22T04:04:37Z",
+                  "is_verified": true,
+                  "is_active": true,
+                  "hide_full_name_until_match": false,
+                  "plan_tier": "member",
+                  "created_at": "2026-12-22T04:04:30Z"
+                }
+              ],
+              "participant_emails": {
+                "u-1": "nadia@contoh.id"
+              },
+              "reports": [
+                {
+                  "id": "r-1",
+                  "reporter_id": "u-2",
+                  "reporter_name": "Ahmad",
+                  "reported_id": "u-1",
+                  "reported_name": "Nadia Khairunnisa",
+                  "reason": "Alasan keamanan lainnya",
+                  "details": "Cek profil",
+                  "status": "pending",
+                  "created_at": "2026-12-22T04:10:00Z"
+                }
+              ],
+              "payments": [
+                {
+                  "order": {
+                    "id": "po-1",
+                    "order_id": "SAKINAH-MEMBER-123",
+                    "user_id": "u-1",
+                    "target_tier": "member",
+                    "amount": 200000,
+                    "status": "settlement",
+                    "payment_type": "qris",
+                    "created_at": "2026-12-22T04:05:00Z"
+                  },
+                  "user_name": "Nadia Khairunnisa",
+                  "user_email": "nadia@contoh.id"
+                }
+              ],
+              "total_mutual_matches": 3
+            }
+        """.trimIndent()
+
+        val dashboard = json.decodeFromString<CpanelAdminDashboardDto>(raw).toDomain()
+        assertEquals(1, dashboard.participants.size)
+        assertEquals("nadia@contoh.id", dashboard.participantEmails["u-1"])
+        assertEquals(1, dashboard.reports.size)
+        assertEquals("Ahmad", dashboard.reports.first().reporterName)
+        assertEquals(1, dashboard.payments.size)
+        assertEquals(200_000, dashboard.payments.first().order.amount)
+        assertEquals(3, dashboard.totalMutualMatches)
     }
 }

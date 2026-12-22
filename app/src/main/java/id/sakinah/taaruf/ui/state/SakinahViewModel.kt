@@ -3,6 +3,8 @@ package id.sakinah.taaruf.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import id.sakinah.taaruf.data.model.AdminPaymentItem
+import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.ExploreSortOption
 import id.sakinah.taaruf.data.model.Gender
@@ -68,6 +70,20 @@ data class SakinahUiState(
     val isProcessingPayment: Boolean = false,
     val pendingSnapUrl: String? = null,
 
+    // Panel Super Admin
+    val isAdminLoading: Boolean = false,
+    val isAdminSaving: Boolean = false,
+    val adminParticipants: List<Profile> = emptyList(),
+    val adminParticipantEmails: Map<String, String> = emptyMap(),
+    val adminReports: List<AdminReportItem> = emptyList(),
+    val adminPayments: List<AdminPaymentItem> = emptyList(),
+    val adminTotalMutualMatches: Int = 0,
+    val adminSearchQuery: String = "",
+    val adminGenderFilter: String = "Semua",
+    val adminCityFilter: String = SakinahConstants.ALL_CITIES_OPTION,
+    val adminPlanFilter: String = "Semua",
+    val adminVerifiedFilter: String = "Semua",
+
     // Dialog / Bottom Sheet Bersama
     val biodataSheetTarget: Pair<Profile, Boolean>? = null, // Pair(profile, isMutualMatch)
     val privateNoteTarget: MatchSummary? = null,
@@ -88,7 +104,8 @@ data class SakinahUiState(
             val query = searchQuery.trim().lowercase()
 
             val filtered = rawCandidates.filter { candidate ->
-                candidate.id !in skippedSet &&
+                !candidate.isSuperAdmin &&
+                    candidate.id !in skippedSet &&
                     candidate.genderEnum != me.genderEnum &&
                     candidate.age in minAge..maxAge &&
                     (selectedCity == SakinahConstants.ALL_CITIES_OPTION ||
@@ -106,6 +123,37 @@ data class SakinahUiState(
                 ExploreSortOption.NEWEST -> filtered.sortedByDescending {
                     ActivityStatusFormatter.parseEpochMillis(it.createdAt)
                 }
+            }
+        }
+
+    val filteredAdminParticipants: List<Profile>
+        get() {
+            val query = adminSearchQuery.trim().lowercase()
+            return adminParticipants.filter { participant ->
+                val matchesGender = when (adminGenderFilter) {
+                    "Ikhwan" -> participant.genderEnum == Gender.IKHWAN
+                    "Akhwat" -> participant.genderEnum == Gender.AKHWAT
+                    else -> true
+                }
+                val matchesCity = adminCityFilter == SakinahConstants.ALL_CITIES_OPTION ||
+                    participant.city.equals(adminCityFilter, ignoreCase = true)
+                val matchesPlan = when (adminPlanFilter) {
+                    "Gratis" -> participant.planEnum == PlanTier.FREE
+                    "Member" -> participant.planEnum == PlanTier.MEMBER
+                    "VIP" -> participant.planEnum == PlanTier.VIP
+                    else -> true
+                }
+                val matchesVerified = when (adminVerifiedFilter) {
+                    "Terverifikasi" -> participant.isVerified
+                    "Belum Verifikasi" -> !participant.isVerified
+                    else -> true
+                }
+                val email = adminParticipantEmails[participant.id].orEmpty().lowercase()
+                val matchesQuery = query.isEmpty() ||
+                    email.contains(query) ||
+                    participant.searchableCorpus(isMutualMatch = true).contains(query)
+
+                matchesGender && matchesCity && matchesPlan && matchesVerified && matchesQuery
             }
         }
 
@@ -293,6 +341,32 @@ class SakinahViewModel(
         }
     }
 
+    fun signInDemoSuperAdmin() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            runCatching { repository.signInDemoSuperAdmin() }
+                .onSuccess { profile ->
+                    _uiState.update {
+                        it.copy(
+                            currentUser = profile,
+                            authLoading = false,
+                            authError = null,
+                            snackbarMessage = "Masuk Mode Demo sebagai ${profile.name}."
+                        )
+                    }
+                    onAuthenticatedSessionStarted()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            authLoading = false,
+                            authError = friendlyError(err, "Gagal masuk sebagai Super Admin demo.")
+                        )
+                    }
+                }
+        }
+    }
+
     fun clearAuthError() {
         _uiState.update { it.copy(authError = null) }
     }
@@ -315,10 +389,14 @@ class SakinahViewModel(
     // -------------------------------------------------------------------------
 
     fun refreshAllData() {
-        refreshExplore()
-        refreshMatches()
-        refreshBlockedUsers()
-        refreshPaymentOrders()
+        if (_uiState.value.currentUser?.isSuperAdmin == true) {
+            refreshAdminDashboard()
+        } else {
+            refreshExplore()
+            refreshMatches()
+            refreshBlockedUsers()
+            refreshPaymentOrders()
+        }
     }
 
     fun refreshExplore() {
@@ -855,6 +933,127 @@ class SakinahViewModel(
                     )
                 }
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PANEL SUPER ADMIN
+    // -------------------------------------------------------------------------
+
+    fun refreshAdminDashboard() {
+        if (_uiState.value.currentUser?.isSuperAdmin != true) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAdminLoading = true) }
+            runCatching { repository.fetchAdminDashboard() }
+                .onSuccess { dashboard ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminLoading = false,
+                            adminParticipants = dashboard.participants,
+                            adminParticipantEmails = dashboard.participantEmails,
+                            adminReports = dashboard.reports,
+                            adminPayments = dashboard.payments,
+                            adminTotalMutualMatches = dashboard.totalMutualMatches
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAdminLoading = false,
+                            snackbarMessage = friendlyError(err, "Gagal memuat data Panel Super Admin.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun updateAdminSearchQuery(query: String) {
+        _uiState.update { it.copy(adminSearchQuery = query) }
+    }
+
+    fun updateAdminGenderFilter(gender: String) {
+        _uiState.update { it.copy(adminGenderFilter = gender) }
+    }
+
+    fun updateAdminCityFilter(city: String) {
+        _uiState.update { it.copy(adminCityFilter = city) }
+    }
+
+    fun updateAdminPlanFilter(plan: String) {
+        _uiState.update { it.copy(adminPlanFilter = plan) }
+    }
+
+    fun updateAdminVerifiedFilter(verified: String) {
+        _uiState.update { it.copy(adminVerifiedFilter = verified) }
+    }
+
+    fun resetAdminFilters() {
+        _uiState.update {
+            it.copy(
+                adminSearchQuery = "",
+                adminGenderFilter = "Semua",
+                adminCityFilter = SakinahConstants.ALL_CITIES_OPTION,
+                adminPlanFilter = "Semua",
+                adminVerifiedFilter = "Semua"
+            )
+        }
+    }
+
+    fun adminUpdateParticipant(
+        userId: String,
+        isVerified: Boolean,
+        planTier: PlanTier,
+        isActive: Boolean
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAdminSaving = true) }
+            runCatching {
+                repository.adminUpdateParticipant(
+                    userId = userId,
+                    isVerified = isVerified,
+                    planTier = planTier,
+                    isActive = isActive
+                )
+            }.onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(
+                        isAdminSaving = false,
+                        adminParticipants = state.adminParticipants.map {
+                            if (it.id == updated.id) updated else it
+                        },
+                        snackbarMessage = "Status peserta ${updated.name} berhasil diperbarui."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAdminSaving = false,
+                        snackbarMessage = friendlyError(err, "Gagal memperbarui status peserta.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun adminUpdateReportStatus(reportId: String, status: String) {
+        viewModelScope.launch {
+            runCatching { repository.adminUpdateReportStatus(reportId, status) }
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            adminReports = state.adminReports.map {
+                                if (it.id == reportId) it.copy(status = status) else it
+                            },
+                            snackbarMessage = "Status laporan berhasil diperbarui."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(snackbarMessage = friendlyError(err, "Gagal memperbarui status laporan."))
+                    }
+                }
         }
     }
 

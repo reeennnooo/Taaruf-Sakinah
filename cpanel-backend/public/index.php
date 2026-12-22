@@ -148,6 +148,7 @@ function formatProfileRow(array $row): array {
     return [
         'id'                         => (string) $row['id'],
         'name'                       => (string) $row['name'],
+        'role'                       => (string) ($row['role'] ?? 'user'),
         'gender'                     => (string) $row['gender'],
         'age'                        => (int) $row['age'],
         'city'                       => (string) $row['city'],
@@ -318,6 +319,14 @@ function fetchProfileById(PDO $pdo, string $userId): ?array {
     $stmt->execute([$userId]);
     $row = $stmt->fetch();
     return $row ? formatProfileRow($row) : null;
+}
+
+function requireSuperAdmin(PDO $pdo, string $userId): array {
+    $profile = fetchProfileById($pdo, $userId);
+    if (!$profile || ($profile['role'] ?? 'user') !== 'super_admin') {
+        respondError('Akses ditolak: hanya akun Super Admin yang diizinkan.', 403, 'FORBIDDEN');
+    }
+    return $profile;
 }
 
 function isBlockedBetween(PDO $pdo, string $userA, string $userB): bool {
@@ -683,7 +692,7 @@ try {
     // ---- EXPLORE CANDIDATES ----
     if ($route === 'explore' && $method === 'GET') {
         $me = fetchProfileById($pdo, $meId);
-        if (!$me) {
+        if (!$me || ($me['role'] ?? 'user') === 'super_admin') {
             respond([]);
         }
         $opposite = $me['gender'] === 'ikhwan' ? 'akhwat' : 'ikhwan';
@@ -691,7 +700,8 @@ try {
         $stmt = $pdo->prepare(
             'SELECT p.*
              FROM profiles p
-             WHERE p.gender = ?
+             WHERE p.role = "user"
+               AND p.gender = ?
                AND p.is_active = 1
                AND p.id <> ?
                AND NOT EXISTS (
@@ -743,17 +753,21 @@ try {
 
         $pdo->beginTransaction();
         try {
-            $meStmt = $pdo->prepare('SELECT gender, plan_tier FROM profiles WHERE id = ? FOR UPDATE');
+            $meStmt = $pdo->prepare('SELECT role, gender, plan_tier FROM profiles WHERE id = ? FOR UPDATE');
             $meStmt->execute([$meId]);
             $meRow = $meStmt->fetch();
 
-            $targetStmt = $pdo->prepare('SELECT gender, is_active FROM profiles WHERE id = ? LIMIT 1');
+            $targetStmt = $pdo->prepare('SELECT role, gender, is_active FROM profiles WHERE id = ? LIMIT 1');
             $targetStmt->execute([$targetId]);
             $targetRow = $targetStmt->fetch();
 
             if (!$meRow || !$targetRow) {
                 $pdo->rollBack();
                 respondError('Profil tidak ditemukan.', 404);
+            }
+            if (($meRow['role'] ?? 'user') !== 'user' || ($targetRow['role'] ?? 'user') !== 'user') {
+                $pdo->rollBack();
+                respondError("Akun Super Admin tidak ikut serta dalam daftar ta'aruf.", 403);
             }
             if ($meRow['gender'] === $targetRow['gender']) {
                 $pdo->rollBack();
@@ -1231,6 +1245,140 @@ try {
 
         $updatedProfile = fetchProfileById($pdo, $meId);
         respond(['profile' => $updatedProfile]);
+    }
+
+    // ---- SUPER ADMIN: DASHBOARD (SEMUA DATA PESERTA, LAPORAN & PEMBAYARAN) ----
+    if ($route === 'admin/dashboard' && $method === 'GET') {
+        requireSuperAdmin($pdo, $meId);
+
+        $pStmt = $pdo->query(
+            'SELECT p.*, u.email AS user_email
+             FROM profiles p
+             INNER JOIN users u ON u.id = p.id
+             WHERE p.role = "user"
+             ORDER BY p.created_at DESC'
+        );
+        $pRows = $pStmt->fetchAll();
+
+        $participants = [];
+        $participantEmails = new stdClass();
+        $emailMap = [];
+        $nameMap = [];
+        foreach ($pRows as $row) {
+            $pid = (string) $row['id'];
+            $participants[] = formatProfileRow($row);
+            $email = (string) ($row['user_email'] ?? '');
+            $emailMap[$pid] = $email;
+            $nameMap[$pid] = (string) $row['name'];
+        }
+        if ($emailMap !== []) {
+            $participantEmails = $emailMap;
+        }
+
+        $rStmt = $pdo->query(
+            'SELECT r.id, r.reporter_id, r.reported_id, r.reason, r.details, r.status, r.created_at,
+                    p1.name AS reporter_name, p2.name AS reported_name
+             FROM reports r
+             LEFT JOIN profiles p1 ON p1.id = r.reporter_id
+             LEFT JOIN profiles p2 ON p2.id = r.reported_id
+             ORDER BY r.created_at DESC'
+        );
+        $reports = [];
+        foreach ($rStmt->fetchAll() as $r) {
+            $reports[] = [
+                'id'            => (string) $r['id'],
+                'reporter_id'   => (string) $r['reporter_id'],
+                'reporter_name' => (string) ($r['reporter_name'] ?? 'Peserta'),
+                'reported_id'   => (string) $r['reported_id'],
+                'reported_name' => (string) ($r['reported_name'] ?? 'Peserta'),
+                'reason'        => (string) $r['reason'],
+                'details'       => (string) ($r['details'] ?? ''),
+                'status'        => (string) ($r['status'] ?? 'pending'),
+                'created_at'    => toIsoUtc($r['created_at'] ?? null),
+            ];
+        }
+
+        $payStmt = $pdo->query(
+            'SELECT po.*, p.name AS user_name, u.email AS user_email
+             FROM payment_orders po
+             LEFT JOIN profiles p ON p.id = po.user_id
+             LEFT JOIN users u ON u.id = po.user_id
+             ORDER BY po.created_at DESC'
+        );
+        $payments = [];
+        foreach ($payStmt->fetchAll() as $po) {
+            $uid = (string) $po['user_id'];
+            $payments[] = [
+                'order'      => formatPaymentOrderRow($po),
+                'user_name'  => (string) ($po['user_name'] ?? ($nameMap[$uid] ?? 'Peserta')),
+                'user_email' => (string) ($po['user_email'] ?? ($emailMap[$uid] ?? '')),
+            ];
+        }
+
+        $mutualStmt = $pdo->query(
+            'SELECT COUNT(*)
+             FROM likes l1
+             INNER JOIN likes l2
+                ON l1.from_user_id = l2.to_user_id
+               AND l1.to_user_id = l2.from_user_id
+             WHERE l1.from_user_id < l1.to_user_id'
+        );
+        $totalMutualMatches = (int) $mutualStmt->fetchColumn();
+
+        respond([
+            'participants'         => $participants,
+            'participant_emails'   => $participantEmails,
+            'reports'              => $reports,
+            'payments'             => $payments,
+            'total_mutual_matches' => $totalMutualMatches,
+        ]);
+    }
+
+    // ---- SUPER ADMIN: KELOLA STATUS PESERTA (VERIFIKASI, PAKET, AKTIF) ----
+    if ($route === 'admin/participants/update' && $method === 'POST') {
+        requireSuperAdmin($pdo, $meId);
+        $body = readJsonBody();
+
+        $targetUserId = trim((string) ($body['user_id'] ?? ''));
+        $isVerified = !empty($body['is_verified']) ? 1 : 0;
+        $planTier = strtolower(trim((string) ($body['plan_tier'] ?? 'free')));
+        $isActive = !empty($body['is_active']) ? 1 : 0;
+
+        if ($targetUserId === '') {
+            respondError('ID peserta wajib diisi.', 400);
+        }
+        if (!in_array($planTier, ['free', 'member', 'vip'], true)) {
+            respondError('Paket keanggotaan tidak valid.', 400);
+        }
+
+        $upd = $pdo->prepare(
+            'UPDATE profiles
+             SET is_verified = ?, plan_tier = ?, is_active = ?, updated_at = UTC_TIMESTAMP()
+             WHERE id = ? AND role = "user"'
+        );
+        $upd->execute([$isVerified, $planTier, $isActive, $targetUserId]);
+
+        $updated = fetchProfileById($pdo, $targetUserId);
+        if (!$updated || ($updated['role'] ?? 'user') !== 'user') {
+            respondError('Data peserta tidak ditemukan.', 404);
+        }
+        respond($updated);
+    }
+
+    // ---- SUPER ADMIN: PERBARUI STATUS LAPORAN MODERASI ----
+    if ($route === 'admin/reports/update' && $method === 'POST') {
+        requireSuperAdmin($pdo, $meId);
+        $body = readJsonBody();
+
+        $reportId = trim((string) ($body['report_id'] ?? ''));
+        $status = strtolower(trim((string) ($body['status'] ?? '')));
+
+        if ($reportId === '' || !in_array($status, ['pending', 'reviewed', 'resolved'], true)) {
+            respondError('Data status laporan tidak valid.', 400);
+        }
+
+        $pdo->prepare('UPDATE reports SET status = ? WHERE id = ?')->execute([$status, $reportId]);
+        respond(['ok' => true]);
     }
 
     respondError('Endpoint tidak ditemukan.', 404, 'NOT_FOUND');
