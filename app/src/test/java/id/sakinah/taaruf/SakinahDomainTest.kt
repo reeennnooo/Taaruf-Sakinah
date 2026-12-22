@@ -8,6 +8,10 @@ import id.sakinah.taaruf.data.model.QaAgama
 import id.sakinah.taaruf.data.model.QaNikah
 import id.sakinah.taaruf.data.model.QuranDetail
 import id.sakinah.taaruf.data.model.SakinahConstants
+import id.sakinah.taaruf.data.remote.CpanelErrorEnvelope
+import id.sakinah.taaruf.data.remote.SupabaseClientProvider
+import id.sakinah.taaruf.data.repository.CpanelAuthResponse
+import id.sakinah.taaruf.data.repository.CpanelMatchSummaryDto
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.domain.CvFormatter
@@ -140,5 +144,91 @@ class SakinahDomainTest {
         assertTrue(cv.contains("4. TARGET & RENCANA MENIKAH"))
         assertTrue(cv.contains("Ahmad Fauzan"))
         assertEquals("CV_Taaruf_Ahmad_Fauzan.txt", CvFormatter.suggestedFileName(profile))
+    }
+
+    @Test
+    fun cpanelApiJson_deserializesAuthMatchAndErrorEnvelopes() {
+        val json = SupabaseClientProvider.json
+
+        val authJson = """
+            {
+              "token": "abc123token",
+              "profile": {
+                "id": "a983ee44-37c6-496b-9d19-9eb66e197462",
+                "name": "Ahmad Fauzan",
+                "gender": "ikhwan",
+                "age": 28,
+                "city": "Bandung",
+                "job": "Insinyur",
+                "bio": "Bismillah",
+                "interests": ["Kajian Islam", "Teknologi"],
+                "ciri_karakter": {"tinggi_cm": "172", "kondisi_emosional": "Penyabar"},
+                "quran_detail": {},
+                "biodata": {},
+                "qa_agama": {},
+                "qa_nikah": {},
+                "last_active_at": "2026-12-22T04:04:37Z",
+                "is_verified": false,
+                "is_active": true,
+                "hide_full_name_until_match": true,
+                "plan_tier": "free",
+                "created_at": "2026-12-22T04:04:30Z"
+              }
+            }
+        """.trimIndent()
+
+        val auth = json.decodeFromString<CpanelAuthResponse>(authJson)
+        assertEquals("abc123token", auth.token)
+        assertEquals("Ahmad Fauzan", auth.profile.name)
+        assertEquals("172", auth.profile.ciriKarakter.tinggiCm)
+        assertTrue(auth.profile.hideFullNameUntilMatch)
+        assertEquals("A. F.", auth.profile.displayName(isMutualMatch = false))
+        assertTrue(ActivityStatusFormatter.parseEpochMillis(auth.profile.lastActiveAt) > 0L)
+
+        val matchJson = """
+            [
+              {
+                "profile": {
+                  "id": "e0f0ecbc-1c12-4416-b9d3-23c68c02fa04",
+                  "name": "Aisyah",
+                  "gender": "akhwat",
+                  "age": 25,
+                  "city": "Bandung",
+                  "interests": [],
+                  "ciri_karakter": {},
+                  "quran_detail": {},
+                  "biodata": {},
+                  "qa_agama": {},
+                  "qa_nikah": {},
+                  "last_active_at": "2026-12-22T04:04:37Z",
+                  "is_verified": false,
+                  "is_active": true,
+                  "hide_full_name_until_match": false,
+                  "plan_tier": "free",
+                  "created_at": "2026-12-22T04:04:30Z"
+                },
+                "is_mutual": true,
+                "liked_at": "2026-12-22T04:04:40Z",
+                "note": {
+                  "id": "n1",
+                  "owner_id": "a983ee44-37c6-496b-9d19-9eb66e197462",
+                  "target_user_id": "e0f0ecbc-1c12-4416-b9d3-23c68c02fa04",
+                  "stage": "Tukar CV",
+                  "note": "Bismillah",
+                  "updated_at": "2026-12-22T04:04:45Z"
+                }
+              }
+            ]
+        """.trimIndent()
+
+        val matches = json.decodeFromString<List<CpanelMatchSummaryDto>>(matchJson).map { it.toDomain() }
+        assertEquals(1, matches.size)
+        assertTrue(matches.first().isMutual)
+        assertEquals("Tukar CV", matches.first().note?.stage)
+
+        val err = json.decodeFromString<CpanelErrorEnvelope>(
+            """{"error":"QUOTA_MESSAGES_EXCEEDED: Kuota pesan habis.","code":"QUOTA_MESSAGES_EXCEEDED"}"""
+        )
+        assertEquals("QUOTA_MESSAGES_EXCEEDED", err.code)
     }
 }

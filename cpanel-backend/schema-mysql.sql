@@ -1,0 +1,197 @@
+-- =============================================================================
+-- SAKINAH — Aplikasi Ta'aruf & Biro Jodoh Islami Multi-User
+-- Skema Database MariaDB / MySQL untuk Hosting cPanel
+-- =============================================================================
+
+SET NAMES utf8mb4;
+SET time_zone = '+00:00';
+
+-- -----------------------------------------------------------------------------
+-- 1. AUTENTIKASI & SESI (pengganti Supabase Auth)
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS users (
+    id CHAR(36) NOT NULL,
+    email VARCHAR(191) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_users_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash CHAR(64) NOT NULL,
+    user_id CHAR(36) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (token_hash),
+    KEY idx_sessions_user (user_id),
+    KEY idx_sessions_expires (expires_at),
+    CONSTRAINT fk_sessions_user
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 2. PROFIL PESERTA
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS profiles (
+    id CHAR(36) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    gender ENUM('ikhwan', 'akhwat') NOT NULL,
+    age TINYINT UNSIGNED NOT NULL,
+    city VARCHAR(100) NOT NULL,
+    job VARCHAR(160) NOT NULL DEFAULT '',
+    bio TEXT NOT NULL,
+    interests LONGTEXT NOT NULL,
+    ciri_karakter LONGTEXT NOT NULL,
+    quran_detail LONGTEXT NOT NULL,
+    biodata LONGTEXT NOT NULL,
+    qa_agama LONGTEXT NOT NULL,
+    qa_nikah LONGTEXT NOT NULL,
+    last_active_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    is_verified TINYINT(1) NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    hide_full_name_until_match TINYINT(1) NOT NULL DEFAULT 0,
+    plan_tier ENUM('free', 'member', 'vip') NOT NULL DEFAULT 'free',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_profiles_explore (gender, is_active, last_active_at),
+    KEY idx_profiles_city_age (city, age),
+    CONSTRAINT fk_profiles_user
+        FOREIGN KEY (id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT chk_profiles_age CHECK (age >= 15 AND age <= 60)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 3. PILIHAN CALON (LIKES)
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS likes (
+    id CHAR(36) NOT NULL,
+    from_user_id CHAR(36) NOT NULL,
+    to_user_id CHAR(36) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_likes_pair (from_user_id, to_user_id),
+    KEY idx_likes_from_user (from_user_id),
+    KEY idx_likes_to_user (to_user_id),
+    CONSTRAINT fk_likes_from_user
+        FOREIGN KEY (from_user_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT fk_likes_to_user
+        FOREIGN KEY (to_user_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT chk_likes_no_self CHECK (from_user_id <> to_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 4. PESAN OBROLAN TA'ARUF
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS messages (
+    id CHAR(36) NOT NULL,
+    sender_id CHAR(36) NOT NULL,
+    receiver_id CHAR(36) NOT NULL,
+    content TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_messages_conversation (sender_id, receiver_id, created_at),
+    KEY idx_messages_receiver (receiver_id, created_at),
+    CONSTRAINT fk_messages_sender
+        FOREIGN KEY (sender_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT fk_messages_receiver
+        FOREIGN KEY (receiver_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT chk_messages_no_self CHECK (sender_id <> receiver_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 5. CATATAN PRIBADI & TAHAP TA'ARUF
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS private_notes (
+    id CHAR(36) NOT NULL,
+    owner_id CHAR(36) NOT NULL,
+    target_user_id CHAR(36) NOT NULL,
+    stage ENUM(
+        'Perkenalan',
+        'Tukar CV',
+        'Musyawarah Keluarga',
+        'Nadzor',
+        'Khitbah',
+        'Siap Akad'
+    ) NOT NULL DEFAULT 'Perkenalan',
+    note TEXT NOT NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_private_notes_owner_target (owner_id, target_user_id),
+    KEY idx_private_notes_owner (owner_id, target_user_id),
+    CONSTRAINT fk_private_notes_owner
+        FOREIGN KEY (owner_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT fk_private_notes_target
+        FOREIGN KEY (target_user_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT chk_private_notes_no_self CHECK (owner_id <> target_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 6. PEMBLOKIRAN & PELAPORAN MODERASI
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS blocks (
+    id CHAR(36) NOT NULL,
+    blocker_id CHAR(36) NOT NULL,
+    blocked_id CHAR(36) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_blocks_pair (blocker_id, blocked_id),
+    KEY idx_blocks_blocker (blocker_id),
+    KEY idx_blocks_blocked (blocked_id),
+    CONSTRAINT fk_blocks_blocker
+        FOREIGN KEY (blocker_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT fk_blocks_blocked
+        FOREIGN KEY (blocked_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT chk_blocks_no_self CHECK (blocker_id <> blocked_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS reports (
+    id CHAR(36) NOT NULL,
+    reporter_id CHAR(36) NOT NULL,
+    reported_id CHAR(36) NOT NULL,
+    reason VARCHAR(255) NOT NULL,
+    details TEXT NOT NULL,
+    status ENUM('pending', 'reviewed', 'resolved') NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_reports_reporter (reporter_id),
+    KEY idx_reports_reported (reported_id),
+    CONSTRAINT fk_reports_reporter
+        FOREIGN KEY (reporter_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT fk_reports_reported
+        FOREIGN KEY (reported_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT chk_reports_no_self CHECK (reporter_id <> reported_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 7. PESANAN PEMBAYARAN MIDTRANS
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS payment_orders (
+    id CHAR(36) NOT NULL,
+    order_id VARCHAR(120) NOT NULL,
+    user_id CHAR(36) NOT NULL,
+    target_tier ENUM('member', 'vip') NOT NULL,
+    amount INT UNSIGNED NOT NULL,
+    status ENUM('pending', 'settlement', 'capture', 'deny', 'cancel', 'expire', 'failure') NOT NULL DEFAULT 'pending',
+    payment_type VARCHAR(64) DEFAULT NULL,
+    snap_token VARCHAR(255) DEFAULT NULL,
+    snap_redirect_url TEXT DEFAULT NULL,
+    raw_notification LONGTEXT DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_payment_orders_order_id (order_id),
+    KEY idx_payment_orders_user (user_id, created_at),
+    CONSTRAINT fk_payment_orders_user
+        FOREIGN KEY (user_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT chk_payment_orders_amount CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

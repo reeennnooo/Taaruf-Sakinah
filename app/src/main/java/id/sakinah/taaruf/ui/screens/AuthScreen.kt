@@ -166,7 +166,7 @@ fun AuthScreen(
                         color = SakinahTealDark
                     )
                     Text(
-                        text = "SUPABASE_URL belum diisi pada local.properties. Anda dapat mencoba seluruh fitur Sakinah secara instan menggunakan akun demo di bawah ini atau mendaftar secara lokal.",
+                        text = "CPANEL_API_URL dan SUPABASE_URL tidak diatur pada local.properties. Anda dapat mencoba seluruh fitur Sakinah secara instan menggunakan akun demo di bawah ini atau mendaftar secara lokal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SakinahTealDark
                     )

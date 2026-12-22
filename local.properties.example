@@ -1,7 +1,13 @@
-# Salin file ini menjadi local.properties dan isi dengan kredensial Supabase Anda.
-# Jika SUPABASE_URL dibiarkan kosong, aplikasi Sakinah akan otomatis berjalan
-# dalam Mode Demo Lokal agar dapat langsung diuji di emulator Android.
+# Salin file ini menjadi local.properties untuk menimpa konfigurasi default.
+# Secara bawaan, aplikasi Sakinah sudah terhubung ke backend cPanel MariaDB:
+#   https://tokobukusahabatnabi.web-id.id/sakinah-api
+#
+# Untuk mencoba Mode Demo Lokal tanpa server, isi CPANEL_API_URL= (kosong)
+# dan biarkan SUPABASE_URL= (kosong).
 
 # sdk.dir=/opt/android-sdk
+CPANEL_API_URL=https://tokobukusahabatnabi.web-id.id/sakinah-api
+
+# Opsional (jika ingin memakai backend Supabase sebagai gantinya):
 SUPABASE_URL=
 SUPABASE_ANON_KEY=

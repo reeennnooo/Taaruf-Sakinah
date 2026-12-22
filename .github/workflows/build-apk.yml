@@ -27,10 +27,14 @@ jobs:
 
       - name: Prepare local.properties from GitHub Secrets (optional)
         env:
+          CPANEL_API_URL: ${{ secrets.CPANEL_API_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           {
+            if [ -n "${CPANEL_API_URL}" ]; then
+              echo "CPANEL_API_URL=${CPANEL_API_URL}"
+            fi
             echo "SUPABASE_URL=${SUPABASE_URL}"
             echo "SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}"
           } > local.properties

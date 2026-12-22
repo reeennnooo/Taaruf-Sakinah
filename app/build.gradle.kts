@@ -14,10 +14,12 @@ val localProps = Properties().apply {
     }
 }
 
-fun readConfigProperty(name: String): String {
-    val raw = localProps.getProperty(name)?.trim()
-        ?: System.getenv(name)?.trim()
-        ?: ""
+fun readConfigProperty(name: String, defaultValue: String = ""): String {
+    val raw = when {
+        localProps.containsKey(name) -> localProps.getProperty(name)?.trim() ?: ""
+        System.getenv(name) != null -> System.getenv(name)?.trim() ?: ""
+        else -> defaultValue
+    }
     return raw.replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
@@ -37,6 +39,11 @@ android {
             useSupportLibrary = true
         }
 
+        buildConfigField(
+            "String",
+            "CPANEL_API_URL",
+            "\"${readConfigProperty("CPANEL_API_URL", "https://tokobukusahabatnabi.web-id.id/sakinah-api")}\""
+        )
         buildConfigField("String", "SUPABASE_URL", "\"${readConfigProperty("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${readConfigProperty("SUPABASE_ANON_KEY")}\"")
     }

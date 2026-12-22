@@ -1,6 +1,6 @@
 # Sakinah — Aplikasi Android Ta'aruf & Biro Jodoh Islami
 
-**Sakinah** adalah aplikasi Android native (Kotlin, Jetpack Compose, Material 3, MVVM + Repository) yang dirancang dengan bahasa Indonesia yang sopan, hangat, dan rapi untuk mendampingi ikhtiar ta'aruf Islami multi-user. Aplikasi terintegrasi dengan **Supabase** (Auth, PostgreSQL + RLS + Trigger, Realtime, Edge Functions) dan pembayaran **Midtrans** (QRIS & Virtual Account via Chrome Custom Tabs).
+**Sakinah** adalah aplikasi Android native (Kotlin, Jetpack Compose, Material 3, MVVM + Repository) yang dirancang dengan bahasa Indonesia yang sopan, hangat, dan rapi untuk mendampingi ikhtiar ta'aruf Islami multi-user. Aplikasi kini terhubung langsung ke backend **cPanel (MariaDB + PHP 8.1 REST API)**, tetap mendukung opsi **Supabase** maupun **Mode Demo Lokal**, serta pembayaran **Midtrans** (QRIS & Virtual Account via Chrome Custom Tabs).
 
 ---
 
@@ -36,7 +36,35 @@
 
 ---
 
-## Panduan Konfigurasi Supabase & Midtrans
+## Panduan Konfigurasi Backend cPanel (Aktif Bawaan)
+
+Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui PHP REST API aman (kredensial database tidak pernah disimpan di dalam APK Android):
+
+- **Endpoint API Aktif:** `https://tokobukusahabatnabi.web-id.id/sakinah-api`
+- **Health Check:** `https://tokobukusahabatnabi.web-id.id/sakinah-api/health`
+- **Database MariaDB cPanel:** `cph3vtb8882_sakinah` (9 tabel: `users`, `sessions`, `profiles`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`)
+- **Kode Backend di Repo:**
+  - Skema SQL MariaDB/MySQL: [`cpanel-backend/schema-mysql.sql`](cpanel-backend/schema-mysql.sql)
+  - REST API PHP 8.1: [`cpanel-backend/public/index.php`](cpanel-backend/public/index.php) & [`cpanel-backend/public/.htaccess`](cpanel-backend/public/.htaccess)
+  - Contoh konfigurasi privat server: [`cpanel-backend/config.example.php`](cpanel-backend/config.example.php)
+- **Konfigurasi Privat di Server cPanel:** `/home/cph3vtb8882/sakinah_config.php` (`chmod 600`, berada di luar `public_html`).
+  - Untuk mengaktifkan pembayaran Midtrans (QRIS & VA), isi `midtrans_server_key` dan `midtrans_is_production` pada `/home/cph3vtb8882/sakinah_config.php`, lalu atur **Payment Notification URL** di Midtrans Dashboard ke:
+    ```
+    https://tokobukusahabatnabi.web-id.id/sakinah-api/payments/midtrans-webhook
+    ```
+
+### Override URL di Proyek Android (`local.properties`)
+Secara bawaan `app/build.gradle.kts` otomatis mengarah ke `https://tokobukusahabatnabi.web-id.id/sakinah-api`. Jika ingin mengganti URL backend atau mencoba Mode Demo Lokal, salin [`local.properties.example`](local.properties.example) menjadi `local.properties`:
+
+```properties
+CPANEL_API_URL=https://tokobukusahabatnabi.web-id.id/sakinah-api
+```
+
+> **Mode Demo Lokal**: Isi `CPANEL_API_URL=` (kosong) dan biarkan `SUPABASE_URL=` kosong di `local.properties` agar aplikasi berjalan dalam Mode Demo Lokal.
+
+---
+
+## Panduan Konfigurasi Supabase & Midtrans (Opsional Alternatif)
 
 ### 1. Menyiapkan Database Supabase
 1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).

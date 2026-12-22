@@ -1,0 +1,1243 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Sakinah Ta'aruf — REST API Backend untuk cPanel (PHP 8.1+ & MariaDB/MySQL)
+ *
+ * Seluruh aturan bisnis dan keamanan (autentikasi Bearer, proteksi plan_tier &
+ * is_verified, pemblokiran dua arah, kecocokan timbal-balik, kuota pilihan &
+ * pesan, catatan pribadi milik sendiri, serta Midtrans Snap & Webhook SHA-512)
+ * ditegakkan penuh di sisi server.
+ */
+
+// -----------------------------------------------------------------------------
+// 1. HEADER CORS & UTILITAS RESPON JSON
+// -----------------------------------------------------------------------------
+
+header('Content-Type: application/json; charset=utf-8');
+header('Access-Control-Allow-Origin: *');
+header('Access-Control-Allow-Headers: Authorization, X-Auth-Token, Content-Type, Accept');
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
+    http_response_code(200);
+    echo json_encode(['ok' => true]);
+    exit;
+}
+
+const PLAN_PRICES = [
+    'member' => ['amount' => 200000, 'label' => 'Paket Member Sakinah'],
+    'vip'    => ['amount' => 500000, 'label' => 'Paket VIP Sakinah'],
+];
+
+const TIER_RANK = [
+    'free'   => 0,
+    'member' => 1,
+    'vip'    => 2,
+];
+
+const ALLOWED_STAGES = [
+    'Perkenalan',
+    'Tukar CV',
+    'Musyawarah Keluarga',
+    'Nadzor',
+    'Khitbah',
+    'Siap Akad',
+];
+
+function respond(mixed $payload, int $status = 200): never {
+    http_response_code($status);
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function respondError(string $message, int $status = 400, ?string $code = null): never {
+    $body = ['error' => $message];
+    if ($code !== null) {
+        $body['code'] = $code;
+    }
+    respond($body, $status);
+}
+
+function readJsonBody(): array {
+    $raw = file_get_contents('php://input');
+    if ($raw === false || trim($raw) === '') {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+function generateUuidV4(): string {
+    $bytes = random_bytes(16);
+    $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+    $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+    return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+}
+
+function toIsoUtc(?string $mysqlDatetime): string {
+    if ($mysqlDatetime === null || trim($mysqlDatetime) === '') {
+        return '';
+    }
+    $trimmed = trim($mysqlDatetime);
+    if (str_contains($trimmed, 'T') && (str_ends_with($trimmed, 'Z') || str_contains($trimmed, '+'))) {
+        return $trimmed;
+    }
+    return str_replace(' ', 'T', $trimmed) . 'Z';
+}
+
+function decodeJsonObject(?string $raw): object {
+    if ($raw === null || trim($raw) === '') {
+        return new stdClass();
+    }
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded) || $decoded === []) {
+        return new stdClass();
+    }
+    return (object) $decoded;
+}
+
+function decodeJsonStringList(?string $raw): array {
+    if ($raw === null || trim($raw) === '') {
+        return [];
+    }
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded)) {
+        return [];
+    }
+    $result = [];
+    foreach ($decoded as $item) {
+        if (is_string($item) && trim($item) !== '') {
+            $result[] = trim($item);
+        }
+    }
+    return array_values($result);
+}
+
+function encodeJsonObjectInput(mixed $input, array $allowedKeys): string {
+    $clean = [];
+    if (is_array($input)) {
+        foreach ($allowedKeys as $key) {
+            if (array_key_exists($key, $input) && is_scalar($input[$key])) {
+                $clean[$key] = trim((string) $input[$key]);
+            } else {
+                $clean[$key] = '';
+            }
+        }
+    }
+    return json_encode($clean === [] ? new stdClass() : $clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+}
+
+function encodeStringListInput(mixed $input): string {
+    $clean = [];
+    if (is_array($input)) {
+        foreach ($input as $item) {
+            if (is_scalar($item)) {
+                $val = trim((string) $item);
+                if ($val !== '') {
+                    $clean[] = mb_substr($val, 0, 80);
+                }
+            }
+        }
+    }
+    $clean = array_values(array_unique(array_slice($clean, 0, 30)));
+    return json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]';
+}
+
+function formatProfileRow(array $row): array {
+    return [
+        'id'                         => (string) $row['id'],
+        'name'                       => (string) $row['name'],
+        'gender'                     => (string) $row['gender'],
+        'age'                        => (int) $row['age'],
+        'city'                       => (string) $row['city'],
+        'job'                        => (string) ($row['job'] ?? ''),
+        'bio'                        => (string) ($row['bio'] ?? ''),
+        'interests'                  => decodeJsonStringList($row['interests'] ?? null),
+        'ciri_karakter'              => decodeJsonObject($row['ciri_karakter'] ?? null),
+        'quran_detail'               => decodeJsonObject($row['quran_detail'] ?? null),
+        'biodata'                    => decodeJsonObject($row['biodata'] ?? null),
+        'qa_agama'                   => decodeJsonObject($row['qa_agama'] ?? null),
+        'qa_nikah'                   => decodeJsonObject($row['qa_nikah'] ?? null),
+        'last_active_at'             => toIsoUtc($row['last_active_at'] ?? null),
+        'is_verified'                => ((int) ($row['is_verified'] ?? 0)) === 1,
+        'is_active'                  => ((int) ($row['is_active'] ?? 1)) === 1,
+        'hide_full_name_until_match' => ((int) ($row['hide_full_name_until_match'] ?? 0)) === 1,
+        'plan_tier'                  => (string) ($row['plan_tier'] ?? 'free'),
+        'created_at'                 => toIsoUtc($row['created_at'] ?? null),
+    ];
+}
+
+function formatMessageRow(array $row): array {
+    return [
+        'id'          => (string) $row['id'],
+        'sender_id'   => (string) $row['sender_id'],
+        'receiver_id' => (string) $row['receiver_id'],
+        'content'     => (string) $row['content'],
+        'created_at'  => toIsoUtc($row['created_at'] ?? null),
+    ];
+}
+
+function formatPrivateNoteRow(array $row): array {
+    return [
+        'id'             => (string) $row['id'],
+        'owner_id'       => (string) $row['owner_id'],
+        'target_user_id' => (string) $row['target_user_id'],
+        'stage'          => (string) $row['stage'],
+        'note'           => (string) ($row['note'] ?? ''),
+        'updated_at'     => toIsoUtc($row['updated_at'] ?? null),
+    ];
+}
+
+function formatPaymentOrderRow(array $row): array {
+    return [
+        'id'                => (string) $row['id'],
+        'order_id'          => (string) $row['order_id'],
+        'user_id'           => (string) $row['user_id'],
+        'target_tier'       => (string) $row['target_tier'],
+        'amount'            => (int) $row['amount'],
+        'status'            => (string) $row['status'],
+        'payment_type'      => $row['payment_type'] !== null ? (string) $row['payment_type'] : null,
+        'snap_token'        => $row['snap_token'] !== null ? (string) $row['snap_token'] : null,
+        'snap_redirect_url' => $row['snap_redirect_url'] !== null ? (string) $row['snap_redirect_url'] : null,
+        'created_at'        => toIsoUtc($row['created_at'] ?? null),
+    ];
+}
+
+// -----------------------------------------------------------------------------
+// 2. MUAT KONFIGURASI PRIVAT & KONEKSI PDO MARIADB/MYSQL
+// -----------------------------------------------------------------------------
+
+function loadConfig(): array {
+    $candidates = [];
+    $home = dirname(__DIR__, 2); // Jika di /home/<user>/public_html/sakinah-api -> /home/<user>
+    $candidates[] = $home . '/sakinah_config.php';
+    $candidates[] = dirname(__DIR__) . '/sakinah_config.php';
+    if (isset($_SERVER['HOME']) && is_string($_SERVER['HOME'])) {
+        $candidates[] = rtrim($_SERVER['HOME'], '/') . '/sakinah_config.php';
+    }
+
+    foreach (array_unique($candidates) as $path) {
+        if (is_file($path) && is_readable($path)) {
+            $cfg = require $path;
+            if (is_array($cfg)) {
+                return $cfg;
+            }
+        }
+    }
+
+    respondError('Konfigurasi server Sakinah belum ditemukan.', 500);
+}
+
+function connectDb(array $config): PDO {
+    $host = (string) ($config['db_host'] ?? '127.0.0.1');
+    $port = (int) ($config['db_port'] ?? 3306);
+    $name = (string) ($config['db_name'] ?? '');
+    $user = (string) ($config['db_user'] ?? '');
+    $pass = (string) ($config['db_pass'] ?? '');
+
+    $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, $name);
+    $pdo = new PDO($dsn, $user, $pass, [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES   => false,
+    ]);
+    $pdo->exec("SET time_zone = '+00:00'");
+    return $pdo;
+}
+
+// -----------------------------------------------------------------------------
+// 3. PEMBANTU AUTENTIKASI & ATURAN DOMAIN
+// -----------------------------------------------------------------------------
+
+function extractAuthToken(): ?string {
+    $header = $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '';
+    if (is_string($header) && trim($header) !== '') {
+        return trim($header);
+    }
+
+    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if ($auth === '' && function_exists('getallheaders')) {
+        foreach (getallheaders() as $k => $v) {
+            if (strtolower((string) $k) === 'authorization') {
+                $auth = (string) $v;
+                break;
+            }
+            if (strtolower((string) $k) === 'x-auth-token' && trim((string) $v) !== '') {
+                return trim((string) $v);
+            }
+        }
+    }
+
+    if (is_string($auth) && preg_match('/^Bearer\s+(.+)$/i', trim($auth), $m)) {
+        return trim($m[1]);
+    }
+    return null;
+}
+
+function createSession(PDO $pdo, string $userId, int $ttlDays): string {
+    $token = bin2hex(random_bytes(32));
+    $hash = hash('sha256', $token);
+    $expiresAt = gmdate('Y-m-d H:i:s', time() + max(1, $ttlDays) * 86400);
+
+    $stmt = $pdo->prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP())');
+    $stmt->execute([$hash, $userId, $expiresAt]);
+
+    // Bersihkan sesi kedaluwarsa milik user ini secara ringan
+    $cleanup = $pdo->prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < UTC_TIMESTAMP()');
+    $cleanup->execute([$userId]);
+
+    return $token;
+}
+
+function requireAuthUser(PDO $pdo): array {
+    $token = extractAuthToken();
+    if ($token === null || $token === '') {
+        respondError('Sesi masuk tidak ditemukan. Silakan masuk kembali.', 401, 'UNAUTHORIZED');
+    }
+
+    $hash = hash('sha256', $token);
+    $stmt = $pdo->prepare(
+        'SELECT u.id, u.email, s.token_hash
+         FROM sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP()
+         LIMIT 1'
+    );
+    $stmt->execute([$hash]);
+    $row = $stmt->fetch();
+
+    if (!$row) {
+        respondError('Sesi masuk telah berakhir. Silakan masuk kembali.', 401, 'UNAUTHORIZED');
+    }
+    return $row;
+}
+
+function fetchProfileById(PDO $pdo, string $userId): ?array {
+    $stmt = $pdo->prepare('SELECT * FROM profiles WHERE id = ? LIMIT 1');
+    $stmt->execute([$userId]);
+    $row = $stmt->fetch();
+    return $row ? formatProfileRow($row) : null;
+}
+
+function isBlockedBetween(PDO $pdo, string $userA, string $userB): bool {
+    $stmt = $pdo->prepare(
+        'SELECT 1 FROM blocks
+         WHERE (blocker_id = ? AND blocked_id = ?)
+            OR (blocker_id = ? AND blocked_id = ?)
+         LIMIT 1'
+    );
+    $stmt->execute([$userA, $userB, $userB, $userA]);
+    return (bool) $stmt->fetchColumn();
+}
+
+function isMutualMatch(PDO $pdo, string $userA, string $userB): bool {
+    if (isBlockedBetween($pdo, $userA, $userB)) {
+        return false;
+    }
+    $stmt = $pdo->prepare(
+        'SELECT (
+            EXISTS(SELECT 1 FROM likes WHERE from_user_id = ? AND to_user_id = ?)
+            AND
+            EXISTS(SELECT 1 FROM likes WHERE from_user_id = ? AND to_user_id = ?)
+        ) AS is_mutual'
+    );
+    $stmt->execute([$userA, $userB, $userB, $userA]);
+    return ((int) $stmt->fetchColumn()) === 1;
+}
+
+function normalizeMidtransStatus(string $txStatus, ?string $fraudStatus = null): string {
+    if ($txStatus === 'capture') {
+        return $fraudStatus === 'challenge' ? 'pending' : 'capture';
+    }
+    $valid = ['settlement', 'pending', 'deny', 'cancel', 'expire', 'failure'];
+    return in_array($txStatus, $valid, true) ? $txStatus : 'pending';
+}
+
+function curlJsonRequest(string $method, string $url, array $headers, ?array $body = null): array {
+    $ch = curl_init($url);
+    $opts = [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CUSTOMREQUEST  => $method,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_TIMEOUT        => 25,
+    ];
+    if ($body !== null) {
+        $opts[CURLOPT_POSTFIELDS] = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+    curl_setopt_array($ch, $opts);
+    $respBody = curl_exec($ch);
+    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErr = curl_error($ch);
+    curl_close($ch);
+
+    if ($respBody === false) {
+        return ['ok' => false, 'status' => 0, 'data' => null, 'error' => $curlErr];
+    }
+    $decoded = json_decode($respBody, true);
+    return [
+        'ok'     => $httpCode >= 200 && $httpCode < 300,
+        'status' => $httpCode,
+        'data'   => is_array($decoded) ? $decoded : null,
+        'raw'    => $respBody,
+    ];
+}
+
+// -----------------------------------------------------------------------------
+// 4. ROUTER UTAMA
+// -----------------------------------------------------------------------------
+
+try {
+    $config = loadConfig();
+    $pdo = connectDb($config);
+
+    $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    $route = trim((string) ($_GET['route'] ?? ''), '/');
+    if ($route === '') {
+        // Fallback jika memakai PATH_INFO
+        $pathInfo = (string) ($_SERVER['PATH_INFO'] ?? '');
+        $route = trim($pathInfo, '/');
+    }
+
+    // ---- HEALTH CHECK ----
+    if ($route === '' || $route === 'health') {
+        $dbCheck = $pdo->query('SELECT COUNT(*) FROM profiles')->fetchColumn();
+        respond([
+            'status'      => 'ok',
+            'service'     => 'sakinah-cpanel-api',
+            'database'    => 'connected',
+            'profiles'    => (int) $dbCheck,
+            'server_time' => gmdate('Y-m-d\TH:i:s\Z'),
+        ]);
+    }
+
+    // ---- AUTH: SIGN UP ----
+    if ($route === 'auth/signup' && $method === 'POST') {
+        $body = readJsonBody();
+        $email = strtolower(trim((string) ($body['email'] ?? '')));
+        $password = (string) ($body['password'] ?? '');
+        $name = trim((string) ($body['name'] ?? ''));
+        $gender = strtolower(trim((string) ($body['gender'] ?? '')));
+        $age = (int) ($body['age'] ?? 0);
+        $city = trim((string) ($body['city'] ?? ''));
+
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            respondError('Mohon masukkan alamat email yang valid.', 400);
+        }
+        if (strlen($password) < 6) {
+            respondError('Kata sandi minimal 6 karakter.', 400);
+        }
+        if (mb_strlen($name) < 2 || mb_strlen($name) > 80) {
+            respondError('Nama panggilan harus terdiri dari 2 hingga 80 karakter.', 400);
+        }
+        if (!in_array($gender, ['ikhwan', 'akhwat'], true)) {
+            respondError('Jenis kelamin harus ikhwan atau akhwat.', 400);
+        }
+        if ($age < 15 || $age > 60) {
+            respondError('Usia peserta harus antara 15 hingga 60 tahun.', 400);
+        }
+        if (mb_strlen($city) < 2) {
+            respondError('Mohon pilih kota domisili.', 400);
+        }
+
+        $existsStmt = $pdo->prepare('SELECT 1 FROM users WHERE email = ? LIMIT 1');
+        $existsStmt->execute([$email]);
+        if ($existsStmt->fetchColumn()) {
+            respondError('Email tersebut sudah terdaftar. Silakan masuk.', 409, 'EMAIL_EXISTS');
+        }
+
+        $userId = generateUuidV4();
+        $passwordHash = password_hash($password, PASSWORD_BCRYPT);
+
+        $pdo->beginTransaction();
+        try {
+            $uStmt = $pdo->prepare(
+                'INSERT INTO users (id, email, password_hash, created_at, updated_at)
+                 VALUES (?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+            );
+            $uStmt->execute([$userId, $email, $passwordHash]);
+
+            $pStmt = $pdo->prepare(
+                'INSERT INTO profiles (
+                    id, name, gender, age, city, job, bio,
+                    interests, ciri_karakter, quran_detail, biodata, qa_agama, qa_nikah,
+                    last_active_at, is_verified, is_active, hide_full_name_until_match, plan_tier,
+                    created_at, updated_at
+                 ) VALUES (
+                    ?, ?, ?, ?, ?, "", "",
+                    "[]", "{}", "{}", "{}", "{}", "{}",
+                    UTC_TIMESTAMP(), 0, 1, 0, "free",
+                    UTC_TIMESTAMP(), UTC_TIMESTAMP()
+                 )'
+            );
+            $pStmt->execute([$userId, $name, $gender, $age, $city]);
+
+            $token = createSession($pdo, $userId, (int) ($config['session_ttl_days'] ?? 90));
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        $profile = fetchProfileById($pdo, $userId);
+        respond(['token' => $token, 'profile' => $profile], 201);
+    }
+
+    // ---- AUTH: SIGN IN ----
+    if ($route === 'auth/signin' && $method === 'POST') {
+        $body = readJsonBody();
+        $email = strtolower(trim((string) ($body['email'] ?? '')));
+        $password = (string) ($body['password'] ?? '');
+
+        if ($email === '' || $password === '') {
+            respondError('Mohon isi email dan kata sandi Anda.', 400);
+        }
+
+        $stmt = $pdo->prepare('SELECT id, email, password_hash FROM users WHERE email = ? LIMIT 1');
+        $stmt->execute([$email]);
+        $user = $stmt->fetch();
+
+        if (!$user || !password_verify($password, (string) $user['password_hash'])) {
+            respondError('Email atau kata sandi belum sesuai.', 401, 'INVALID_CREDENTIALS');
+        }
+
+        $pdo->prepare('UPDATE profiles SET last_active_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$user['id']]);
+        $token = createSession($pdo, (string) $user['id'], (int) ($config['session_ttl_days'] ?? 90));
+        $profile = fetchProfileById($pdo, (string) $user['id']);
+
+        if (!$profile) {
+            respondError('Profil peserta belum ditemukan di database.', 404);
+        }
+
+        respond(['token' => $token, 'profile' => $profile]);
+    }
+
+    // ---- AUTH: SIGN OUT ----
+    if ($route === 'auth/signout' && $method === 'POST') {
+        $token = extractAuthToken();
+        if ($token !== null && $token !== '') {
+            $hash = hash('sha256', $token);
+            $pdo->prepare('DELETE FROM sessions WHERE token_hash = ?')->execute([$hash]);
+        }
+        respond(['ok' => true]);
+    }
+
+    // ---- MIDTRANS WEBHOOK (Publik, terverifikasi SHA-512) ----
+    if ($route === 'payments/midtrans-webhook' && $method === 'POST') {
+        $midtransKey = (string) ($config['midtrans_server_key'] ?? '');
+        if ($midtransKey === '') {
+            respondError('Server configuration incomplete', 500);
+        }
+
+        $payload = readJsonBody();
+        $orderId = (string) ($payload['order_id'] ?? '');
+        $statusCode = (string) ($payload['status_code'] ?? '');
+        $grossAmount = (string) ($payload['gross_amount'] ?? '');
+        $signatureKey = strtolower((string) ($payload['signature_key'] ?? ''));
+        $txStatus = (string) ($payload['transaction_status'] ?? 'pending');
+        $fraudStatus = isset($payload['fraud_status']) ? (string) $payload['fraud_status'] : null;
+        $paymentType = isset($payload['payment_type']) ? (string) $payload['payment_type'] : null;
+
+        if ($orderId === '' || $statusCode === '' || $grossAmount === '' || $signatureKey === '') {
+            respondError('Payload notifikasi Midtrans tidak lengkap', 400);
+        }
+
+        $expectedSig = hash('sha512', $orderId . $statusCode . $grossAmount . $midtransKey);
+        if (!hash_equals($expectedSig, $signatureKey)) {
+            respondError('Invalid signature', 403);
+        }
+
+        $oStmt = $pdo->prepare('SELECT id, order_id, user_id, target_tier, amount, status FROM payment_orders WHERE order_id = ? LIMIT 1');
+        $oStmt->execute([$orderId]);
+        $order = $oStmt->fetch();
+        if (!$order) {
+            respondError('Order not found', 404);
+        }
+
+        $paidAmount = (int) round((float) $grossAmount);
+        if ($paidAmount !== (int) $order['amount']) {
+            respondError('Amount mismatch', 400);
+        }
+
+        $nextStatus = normalizeMidtransStatus($txStatus, $fraudStatus);
+        $rawJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare(
+                'UPDATE payment_orders
+                 SET status = ?, payment_type = COALESCE(?, payment_type), raw_notification = ?, updated_at = UTC_TIMESTAMP()
+                 WHERE id = ?'
+            )->execute([$nextStatus, $paymentType, $rawJson, $order['id']]);
+
+            if ($nextStatus === 'settlement' || $nextStatus === 'capture') {
+                $pStmt = $pdo->prepare('SELECT plan_tier FROM profiles WHERE id = ? FOR UPDATE');
+                $pStmt->execute([$order['user_id']]);
+                $currentTier = (string) ($pStmt->fetchColumn() ?: 'free');
+
+                $curRank = TIER_RANK[$currentTier] ?? 0;
+                $targetRank = TIER_RANK[(string) $order['target_tier']] ?? 0;
+                if ($targetRank > $curRank) {
+                    $pdo->prepare('UPDATE profiles SET plan_tier = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')
+                        ->execute([$order['target_tier'], $order['user_id']]);
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        respond(['received' => true, 'order_id' => $orderId, 'status' => $nextStatus]);
+    }
+
+    // =========================================================================
+    // ENDPOINT TERPROTEKSI (WAJIB BEARER / X-AUTH-TOKEN)
+    // =========================================================================
+
+    $authUser = requireAuthUser($pdo);
+    $meId = (string) $authUser['id'];
+
+    // ---- ME: GET PROFILE ----
+    if ($route === 'me' && $method === 'GET') {
+        $profile = fetchProfileById($pdo, $meId);
+        if (!$profile) {
+            respondError('Profil pengguna tidak ditemukan.', 404);
+        }
+        respond($profile);
+    }
+
+    // ---- ME: HEARTBEAT ----
+    if ($route === 'me/heartbeat' && $method === 'POST') {
+        $pdo->prepare('UPDATE profiles SET last_active_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$meId]);
+        respond(['last_active_at' => gmdate('Y-m-d\TH:i:s\Z')]);
+    }
+
+    // ---- ME: UPDATE PROFILE (plan_tier & is_verified dilindungi ketat) ----
+    if ($route === 'me/profile' && $method === 'POST') {
+        $body = readJsonBody();
+        $name = trim((string) ($body['name'] ?? ''));
+        $age = (int) ($body['age'] ?? 0);
+        $city = trim((string) ($body['city'] ?? ''));
+        $job = trim((string) ($body['job'] ?? ''));
+        $bio = trim((string) ($body['bio'] ?? ''));
+        $isActive = !empty($body['is_active']) ? 1 : 0;
+        $hideName = !empty($body['hide_full_name_until_match']) ? 1 : 0;
+
+        if (mb_strlen($name) < 2 || mb_strlen($name) > 80) {
+            respondError('Nama panggilan harus terdiri dari 2 hingga 80 karakter.', 400);
+        }
+        if ($age < 15 || $age > 60) {
+            respondError('Usia peserta harus antara 15 hingga 60 tahun.', 400);
+        }
+        if (mb_strlen($city) < 2) {
+            respondError('Kota domisili tidak valid.', 400);
+        }
+
+        $interestsJson = encodeStringListInput($body['interests'] ?? []);
+        $ciriJson = encodeJsonObjectInput($body['ciri_karakter'] ?? [], [
+            'tinggi_cm', 'berat_kg', 'bentuk_badan', 'panjang_rambut', 'jenis_rambut',
+            'warna_kulit', 'kondisi_emosional', 'keadaan_semangat', 'keadaan_komunikasi',
+        ]);
+        $quranJson = encodeJsonObjectInput($body['quran_detail'] ?? [], [
+            'kemampuan_baca', 'hafalan_disetorkan', 'hafalan_murojaah', 'tilawah_harian', 'catatan',
+        ]);
+        $biodataJson = encodeJsonObjectInput($body['biodata'] ?? [], [
+            'agama_ibadah', 'pendidikan', 'amal_sosial', 'rencana_masa_depan',
+        ]);
+        $qaAgamaJson = encodeJsonObjectInput($body['qa_agama'] ?? [], [
+            'prinsip_aqidah', 'amalan_ibadah', 'manhaj_pendekatan',
+            'ustadz_favorit', 'kajian_rutin', 'ulama_rujukan',
+        ]);
+        $qaNikahJson = encodeJsonObjectInput($body['qa_nikah'] ?? [], [
+            'target_waktu_menikah', 'gambaran_pasangan', 'kriteria_utama',
+            'pandangan_monogami_poligami', 'rencana_nafkah_keuangan',
+            'rencana_tempat_tinggal', 'rencana_peran_pendidikan_anak',
+        ]);
+
+        $stmt = $pdo->prepare(
+            'UPDATE profiles
+             SET name = ?, age = ?, city = ?, job = ?, bio = ?,
+                 interests = ?, ciri_karakter = ?, quran_detail = ?,
+                 biodata = ?, qa_agama = ?, qa_nikah = ?,
+                 is_active = ?, hide_full_name_until_match = ?,
+                 updated_at = UTC_TIMESTAMP()
+             WHERE id = ?'
+        );
+        $stmt->execute([
+            $name, $age, $city, mb_substr($job, 0, 160), mb_substr($bio, 0, 2000),
+            $interestsJson, $ciriJson, $quranJson,
+            $biodataJson, $qaAgamaJson, $qaNikahJson,
+            $isActive, $hideName,
+            $meId,
+        ]);
+
+        $updated = fetchProfileById($pdo, $meId);
+        respond($updated);
+    }
+
+    // ---- EXPLORE CANDIDATES ----
+    if ($route === 'explore' && $method === 'GET') {
+        $me = fetchProfileById($pdo, $meId);
+        if (!$me) {
+            respond([]);
+        }
+        $opposite = $me['gender'] === 'ikhwan' ? 'akhwat' : 'ikhwan';
+
+        $stmt = $pdo->prepare(
+            'SELECT p.*
+             FROM profiles p
+             WHERE p.gender = ?
+               AND p.is_active = 1
+               AND p.id <> ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM blocks b
+                   WHERE (b.blocker_id = ? AND b.blocked_id = p.id)
+                      OR (b.blocker_id = p.id AND b.blocked_id = ?)
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM likes l
+                   WHERE l.from_user_id = ? AND l.to_user_id = p.id
+               )
+             ORDER BY p.last_active_at DESC'
+        );
+        $stmt->execute([$opposite, $meId, $meId, $meId, $meId]);
+        $rows = $stmt->fetchAll();
+
+        $candidates = array_map('formatProfileRow', $rows);
+        respond($candidates);
+    }
+
+    // ---- LIKES: OUTGOING COUNT ----
+    if ($route === 'likes/count' && $method === 'GET') {
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*)
+             FROM likes l
+             WHERE l.from_user_id = ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM blocks b
+                   WHERE (b.blocker_id = l.from_user_id AND b.blocked_id = l.to_user_id)
+                      OR (b.blocker_id = l.to_user_id AND b.blocked_id = l.from_user_id)
+               )'
+        );
+        $stmt->execute([$meId]);
+        respond(['count' => (int) $stmt->fetchColumn()]);
+    }
+
+    // ---- LIKES: CREATE (Enforce gender, active, block, & quota) ----
+    if ($route === 'likes/create' && $method === 'POST') {
+        $body = readJsonBody();
+        $targetId = trim((string) ($body['to_user_id'] ?? ''));
+
+        if ($targetId === '' || $targetId === $meId) {
+            respondError('Anda tidak dapat menyukai profil sendiri.', 400);
+        }
+
+        if (isBlockedBetween($pdo, $meId, $targetId)) {
+            respondError('Interaksi tidak diizinkan karena salah satu akun memblokir.', 403, 'USER_BLOCKED');
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $meStmt = $pdo->prepare('SELECT gender, plan_tier FROM profiles WHERE id = ? FOR UPDATE');
+            $meStmt->execute([$meId]);
+            $meRow = $meStmt->fetch();
+
+            $targetStmt = $pdo->prepare('SELECT gender, is_active FROM profiles WHERE id = ? LIMIT 1');
+            $targetStmt->execute([$targetId]);
+            $targetRow = $targetStmt->fetch();
+
+            if (!$meRow || !$targetRow) {
+                $pdo->rollBack();
+                respondError('Profil tidak ditemukan.', 404);
+            }
+            if ($meRow['gender'] === $targetRow['gender']) {
+                $pdo->rollBack();
+                respondError("Pilihan ta'aruf hanya tersedia untuk lawan jenis.", 400);
+            }
+            if (((int) $targetRow['is_active']) !== 1) {
+                $pdo->rollBack();
+                respondError('Profil calon sedang tidak aktif di daftar Jelajahi.', 400);
+            }
+
+            // Cek apakah sudah pernah menyukai sebelumnya
+            $dupStmt = $pdo->prepare('SELECT 1 FROM likes WHERE from_user_id = ? AND to_user_id = ? LIMIT 1');
+            $dupStmt->execute([$meId, $targetId]);
+            $alreadyLiked = (bool) $dupStmt->fetchColumn();
+
+            if (!$alreadyLiked) {
+                $tier = (string) $meRow['plan_tier'];
+                $maxLikes = match ($tier) {
+                    'free'   => 2,
+                    'member' => 5,
+                    'vip'    => null,
+                    default  => 2,
+                };
+
+                if ($maxLikes !== null) {
+                    $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM likes WHERE from_user_id = ?');
+                    $cntStmt->execute([$meId]);
+                    $likeCount = (int) $cntStmt->fetchColumn();
+
+                    if ($likeCount >= $maxLikes) {
+                        $pdo->rollBack();
+                        respondError(
+                            "QUOTA_LIKES_EXCEEDED: Kuota pilihan calon untuk paket {$tier} (maksimal {$maxLikes} calon) telah habis. Silakan upgrade paket.",
+                            403,
+                            'QUOTA_LIKES_EXCEEDED'
+                        );
+                    }
+                }
+
+                $ins = $pdo->prepare(
+                    'INSERT INTO likes (id, from_user_id, to_user_id, created_at)
+                     VALUES (?, ?, ?, UTC_TIMESTAMP())'
+                );
+                $ins->execute([generateUuidV4(), $meId, $targetId]);
+            }
+
+            $revStmt = $pdo->prepare('SELECT 1 FROM likes WHERE from_user_id = ? AND to_user_id = ? LIMIT 1');
+            $revStmt->execute([$targetId, $meId]);
+            $isMutual = (bool) $revStmt->fetchColumn();
+
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        respond(['is_mutual_match' => $isMutual]);
+    }
+
+    // ---- LIKES: CANCEL ----
+    if ($route === 'likes/cancel' && $method === 'POST') {
+        $body = readJsonBody();
+        $targetId = trim((string) ($body['to_user_id'] ?? ''));
+        if ($targetId === '') {
+            respondError('Target pengguna wajib diisi.', 400);
+        }
+        $pdo->prepare('DELETE FROM likes WHERE from_user_id = ? AND to_user_id = ?')->execute([$meId, $targetId]);
+        respond(['ok' => true]);
+    }
+
+    // ---- MATCHES & PRIVATE NOTES ----
+    if ($route === 'matches' && $method === 'GET') {
+        $stmt = $pdo->prepare(
+            'SELECT
+                l.to_user_id,
+                l.created_at AS liked_at,
+                EXISTS(
+                    SELECT 1 FROM likes rl
+                    WHERE rl.from_user_id = l.to_user_id AND rl.to_user_id = l.from_user_id
+                ) AS is_mutual,
+                p.*
+             FROM likes l
+             INNER JOIN profiles p ON p.id = l.to_user_id
+             WHERE l.from_user_id = ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM blocks b
+                   WHERE (b.blocker_id = ? AND b.blocked_id = l.to_user_id)
+                      OR (b.blocker_id = l.to_user_id AND b.blocked_id = ?)
+               )
+             ORDER BY l.created_at DESC'
+        );
+        $stmt->execute([$meId, $meId, $meId]);
+        $rows = $stmt->fetchAll();
+
+        $noteStmt = $pdo->prepare('SELECT * FROM private_notes WHERE owner_id = ?');
+        $noteStmt->execute([$meId]);
+        $notesByTarget = [];
+        foreach ($noteStmt->fetchAll() as $nRow) {
+            $notesByTarget[(string) $nRow['target_user_id']] = formatPrivateNoteRow($nRow);
+        }
+
+        $result = [];
+        foreach ($rows as $row) {
+            $targetId = (string) $row['to_user_id'];
+            $result[] = [
+                'profile'   => formatProfileRow($row),
+                'is_mutual' => ((int) $row['is_mutual']) === 1,
+                'liked_at'  => toIsoUtc($row['liked_at'] ?? null),
+                'note'      => $notesByTarget[$targetId] ?? null,
+            ];
+        }
+        respond($result);
+    }
+
+    // ---- PRIVATE NOTES: UPSERT ----
+    if ($route === 'notes/save' && $method === 'POST') {
+        $body = readJsonBody();
+        $targetId = trim((string) ($body['target_user_id'] ?? ''));
+        $stage = trim((string) ($body['stage'] ?? 'Perkenalan'));
+        $note = trim((string) ($body['note'] ?? ''));
+
+        if ($targetId === '' || $targetId === $meId) {
+            respondError('Target catatan tidak valid.', 400);
+        }
+        if (!in_array($stage, ALLOWED_STAGES, true)) {
+            respondError('Tahap ta\'aruf tidak valid.', 400);
+        }
+
+        $noteId = generateUuidV4();
+        $stmt = $pdo->prepare(
+            'INSERT INTO private_notes (id, owner_id, target_user_id, stage, note, updated_at)
+             VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP())
+             ON DUPLICATE KEY UPDATE
+                stage = VALUES(stage),
+                note = VALUES(note),
+                updated_at = UTC_TIMESTAMP()'
+        );
+        $stmt->execute([$noteId, $meId, $targetId, $stage, mb_substr($note, 0, 4000)]);
+
+        $fetch = $pdo->prepare('SELECT * FROM private_notes WHERE owner_id = ? AND target_user_id = ? LIMIT 1');
+        $fetch->execute([$meId, $targetId]);
+        $saved = $fetch->fetch();
+        respond($saved ? formatPrivateNoteRow($saved) : [
+            'id'             => $noteId,
+            'owner_id'       => $meId,
+            'target_user_id' => $targetId,
+            'stage'          => $stage,
+            'note'           => $note,
+            'updated_at'     => gmdate('Y-m-d\TH:i:s\Z'),
+        ]);
+    }
+
+    // ---- MESSAGES: LIST ----
+    if ($route === 'messages' && $method === 'GET') {
+        $partnerId = trim((string) ($_GET['partner_id'] ?? ''));
+        if ($partnerId === '') {
+            respondError('Parameter partner_id wajib diisi.', 400);
+        }
+        if (isBlockedBetween($pdo, $meId, $partnerId)) {
+            respond([]);
+        }
+
+        $stmt = $pdo->prepare(
+            'SELECT * FROM messages
+             WHERE (sender_id = ? AND receiver_id = ?)
+                OR (sender_id = ? AND receiver_id = ?)
+             ORDER BY created_at ASC, id ASC'
+        );
+        $stmt->execute([$meId, $partnerId, $partnerId, $meId]);
+        $messages = array_map('formatMessageRow', $stmt->fetchAll());
+        respond($messages);
+    }
+
+    // ---- MESSAGES: SEND (Enforce block, mutual match & quota) ----
+    if ($route === 'messages/send' && $method === 'POST') {
+        $body = readJsonBody();
+        $partnerId = trim((string) ($body['partner_id'] ?? ''));
+        $content = trim((string) ($body['content'] ?? ''));
+
+        if ($partnerId === '' || $partnerId === $meId) {
+            respondError('Tidak dapat mengirim pesan ke diri sendiri.', 400);
+        }
+        if ($content === '' || mb_strlen($content) > 2000) {
+            respondError('Pesan harus berisi 1 hingga 2000 karakter.', 400);
+        }
+        if (isBlockedBetween($pdo, $meId, $partnerId)) {
+            respondError('USER_BLOCKED: Tidak dapat mengirim pesan karena akun saling memblokir.', 403, 'USER_BLOCKED');
+        }
+        if (!isMutualMatch($pdo, $meId, $partnerId)) {
+            respondError('NOT_MUTUAL_MATCH: Ruang obrolan hanya terbuka jika kedua belah pihak saling cocok.', 403, 'NOT_MUTUAL_MATCH');
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $meStmt = $pdo->prepare('SELECT plan_tier FROM profiles WHERE id = ? FOR UPDATE');
+            $meStmt->execute([$meId]);
+            $tier = (string) ($meStmt->fetchColumn() ?: 'free');
+
+            $maxMessages = match ($tier) {
+                'free'   => 2,
+                'member' => 10,
+                'vip'    => null,
+                default  => 2,
+            };
+
+            if ($maxMessages !== null) {
+                $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM messages WHERE sender_id = ? AND receiver_id = ?');
+                $cntStmt->execute([$meId, $partnerId]);
+                $sentCount = (int) $cntStmt->fetchColumn();
+
+                if ($sentCount >= $maxMessages) {
+                    $pdo->rollBack();
+                    respondError(
+                        "QUOTA_MESSAGES_EXCEEDED: Kuota pesan untuk paket {$tier} (maksimal {$maxMessages} pesan per calon) telah habis. Silakan upgrade paket.",
+                        403,
+                        'QUOTA_MESSAGES_EXCEEDED'
+                    );
+                }
+            }
+
+            $msgId = generateUuidV4();
+            $ins = $pdo->prepare(
+                'INSERT INTO messages (id, sender_id, receiver_id, content, created_at)
+                 VALUES (?, ?, ?, ?, UTC_TIMESTAMP())'
+            );
+            $ins->execute([$msgId, $meId, $partnerId, $content]);
+
+            $fetch = $pdo->prepare('SELECT * FROM messages WHERE id = ? LIMIT 1');
+            $fetch->execute([$msgId]);
+            $row = $fetch->fetch();
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        respond(formatMessageRow($row), 201);
+    }
+
+    // ---- BLOCKS: LIST ----
+    if ($route === 'blocks' && $method === 'GET') {
+        $stmt = $pdo->prepare(
+            'SELECT b.blocked_id, p.name, p.city, p.gender, b.created_at AS blocked_at
+             FROM blocks b
+             INNER JOIN profiles p ON p.id = b.blocked_id
+             WHERE b.blocker_id = ?
+             ORDER BY b.created_at DESC'
+        );
+        $stmt->execute([$meId]);
+        $result = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $result[] = [
+                'blocked_id' => (string) $row['blocked_id'],
+                'name'       => (string) $row['name'],
+                'city'       => (string) ($row['city'] ?? ''),
+                'gender'     => (string) ($row['gender'] ?? ''),
+                'blocked_at' => toIsoUtc($row['blocked_at'] ?? null),
+            ];
+        }
+        respond($result);
+    }
+
+    // ---- BLOCKS: ADD ----
+    if ($route === 'blocks/add' && $method === 'POST') {
+        $body = readJsonBody();
+        $blockedId = trim((string) ($body['blocked_id'] ?? ''));
+        if ($blockedId === '' || $blockedId === $meId) {
+            respondError('Target pemblokiran tidak valid.', 400);
+        }
+        $stmt = $pdo->prepare(
+            'INSERT IGNORE INTO blocks (id, blocker_id, blocked_id, created_at)
+             VALUES (?, ?, ?, UTC_TIMESTAMP())'
+        );
+        $stmt->execute([generateUuidV4(), $meId, $blockedId]);
+        respond(['ok' => true]);
+    }
+
+    // ---- BLOCKS: REMOVE ----
+    if ($route === 'blocks/remove' && $method === 'POST') {
+        $body = readJsonBody();
+        $blockedId = trim((string) ($body['blocked_id'] ?? ''));
+        if ($blockedId === '') {
+            respondError('Target buka blokir wajib diisi.', 400);
+        }
+        $pdo->prepare('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?')->execute([$meId, $blockedId]);
+        respond(['ok' => true]);
+    }
+
+    // ---- REPORTS: CREATE ----
+    if ($route === 'reports/create' && $method === 'POST') {
+        $body = readJsonBody();
+        $reportedId = trim((string) ($body['reported_id'] ?? ''));
+        $reason = trim((string) ($body['reason'] ?? ''));
+        $details = trim((string) ($body['details'] ?? ''));
+
+        if ($reportedId === '' || $reportedId === $meId) {
+            respondError('Target laporan tidak valid.', 400);
+        }
+        if (mb_strlen($reason) < 3) {
+            respondError('Alasan laporan minimal 3 karakter.', 400);
+        }
+
+        $stmt = $pdo->prepare(
+            'INSERT INTO reports (id, reporter_id, reported_id, reason, details, status, created_at)
+             VALUES (?, ?, ?, ?, ?, "pending", UTC_TIMESTAMP())'
+        );
+        $stmt->execute([
+            generateUuidV4(),
+            $meId,
+            $reportedId,
+            mb_substr($reason, 0, 255),
+            mb_substr($details, 0, 2000),
+        ]);
+        respond(['ok' => true], 201);
+    }
+
+    // ---- PAYMENTS: LIST ORDERS ----
+    if ($route === 'payments/orders' && $method === 'GET') {
+        $stmt = $pdo->prepare('SELECT * FROM payment_orders WHERE user_id = ? ORDER BY created_at DESC');
+        $stmt->execute([$meId]);
+        respond(array_map('formatPaymentOrderRow', $stmt->fetchAll()));
+    }
+
+    // ---- PAYMENTS: CREATE MIDTRANS SNAP TRANSACTION ----
+    if ($route === 'payments/create' && $method === 'POST') {
+        $midtransKey = (string) ($config['midtrans_server_key'] ?? '');
+        $isProduction = !empty($config['midtrans_is_production']);
+
+        if ($midtransKey === '') {
+            respondError('Konfigurasi Midtrans Server Key di server cPanel belum diisi. Hubungi admin Sakinah.', 500);
+        }
+
+        $body = readJsonBody();
+        $targetTier = strtolower(trim((string) ($body['target_tier'] ?? '')));
+        if (!isset(PLAN_PRICES[$targetTier])) {
+            respondError("Pilihan paket tidak valid. Pilih 'member' atau 'vip'.", 400);
+        }
+
+        $profile = fetchProfileById($pdo, $meId);
+        if (!$profile) {
+            respondError('Profil pengguna tidak ditemukan.', 404);
+        }
+
+        $currentRank = TIER_RANK[$profile['plan_tier']] ?? 0;
+        $targetRank = TIER_RANK[$targetTier] ?? 0;
+        if ($currentRank >= $targetRank) {
+            respondError('Paket aktif Anda saat ini sudah ' . strtoupper($profile['plan_tier']) . '.', 400);
+        }
+
+        $planInfo = PLAN_PRICES[$targetTier];
+        $shortRand = strtoupper(substr(bin2hex(random_bytes(4)), 0, 6));
+        $orderId = sprintf('SAKINAH-%s-%d-%s', strtoupper($targetTier), (int) (microtime(true) * 1000), $shortRand);
+
+        $snapUrl = $isProduction
+            ? 'https://app.midtrans.com/snap/v1/transactions'
+            : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
+
+        $snapPayload = [
+            'transaction_details' => [
+                'order_id'     => $orderId,
+                'gross_amount' => $planInfo['amount'],
+            ],
+            'item_details' => [[
+                'id'       => 'sakinah-' . $targetTier,
+                'price'    => $planInfo['amount'],
+                'quantity' => 1,
+                'name'     => $planInfo['label'],
+            ]],
+            'customer_details' => [
+                'first_name' => $profile['name'],
+                'email'      => (string) ($authUser['email'] ?? 'peserta@sakinah.id'),
+            ],
+            'enabled_payments' => [
+                'other_qris', 'gopay', 'shopeepay',
+                'bca_va', 'bni_va', 'bri_va',
+                'permata_va', 'echannel', 'cimb_va',
+            ],
+        ];
+
+        $midtransAuth = 'Authorization: Basic ' . base64_encode($midtransKey . ':');
+        $res = curlJsonRequest('POST', $snapUrl, [
+            'Accept: application/json',
+            'Content-Type: application/json',
+            $midtransAuth,
+        ], $snapPayload);
+
+        $snapData = $res['data'];
+        if (!$res['ok'] || empty($snapData['token']) || empty($snapData['redirect_url'])) {
+            respondError('Gagal membuat tautan pembayaran Midtrans. Silakan coba kembali.', 502);
+        }
+
+        $stmt = $pdo->prepare(
+            'INSERT INTO payment_orders (
+                id, order_id, user_id, target_tier, amount, status,
+                snap_token, snap_redirect_url, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, "pending", ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())'
+        );
+        $stmt->execute([
+            generateUuidV4(),
+            $orderId,
+            $meId,
+            $targetTier,
+            $planInfo['amount'],
+            (string) $snapData['token'],
+            (string) $snapData['redirect_url'],
+        ]);
+
+        respond([
+            'order_id'     => $orderId,
+            'target_tier'  => $targetTier,
+            'amount'       => $planInfo['amount'],
+            'status'       => 'pending',
+            'snap_token'   => (string) $snapData['token'],
+            'redirect_url' => (string) $snapData['redirect_url'],
+        ]);
+    }
+
+    // ---- PAYMENTS: CHECK STATUS ----
+    if ($route === 'payments/check-status' && $method === 'POST') {
+        $body = readJsonBody();
+        $targetOrderId = isset($body['order_id']) && is_string($body['order_id']) ? trim($body['order_id']) : '';
+
+        if ($targetOrderId !== '') {
+            $stmt = $pdo->prepare('SELECT * FROM payment_orders WHERE user_id = ? AND order_id = ? LIMIT 1');
+            $stmt->execute([$meId, $targetOrderId]);
+        } else {
+            $stmt = $pdo->prepare('SELECT * FROM payment_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 1');
+            $stmt->execute([$meId]);
+        }
+        $order = $stmt->fetch();
+
+        $midtransKey = (string) ($config['midtrans_server_key'] ?? '');
+        $isProduction = !empty($config['midtrans_is_production']);
+
+        if ($order && $order['status'] === 'pending' && $midtransKey !== '') {
+            $apiBase = $isProduction ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com';
+            $midtransAuth = 'Authorization: Basic ' . base64_encode($midtransKey . ':');
+            $res = curlJsonRequest(
+                'GET',
+                $apiBase . '/v2/' . rawurlencode((string) $order['order_id']) . '/status',
+                ['Accept: application/json', $midtransAuth]
+            );
+
+            if ($res['ok'] && is_array($res['data'])) {
+                $mData = $res['data'];
+                $newStatus = normalizeMidtransStatus(
+                    (string) ($mData['transaction_status'] ?? 'pending'),
+                    isset($mData['fraud_status']) ? (string) $mData['fraud_status'] : null
+                );
+                $paymentType = isset($mData['payment_type']) ? (string) $mData['payment_type'] : null;
+                $rawJson = json_encode($mData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+                $pdo->prepare(
+                    'UPDATE payment_orders
+                     SET status = ?, payment_type = COALESCE(?, payment_type), raw_notification = ?, updated_at = UTC_TIMESTAMP()
+                     WHERE id = ?'
+                )->execute([$newStatus, $paymentType, $rawJson, $order['id']]);
+
+                if ($newStatus === 'settlement' || $newStatus === 'capture') {
+                    $pStmt = $pdo->prepare('SELECT plan_tier FROM profiles WHERE id = ? LIMIT 1');
+                    $pStmt->execute([$meId]);
+                    $curTier = (string) ($pStmt->fetchColumn() ?: 'free');
+
+                    if ((TIER_RANK[(string) $order['target_tier']] ?? 0) > (TIER_RANK[$curTier] ?? 0)) {
+                        $pdo->prepare('UPDATE profiles SET plan_tier = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')
+                            ->execute([$order['target_tier'], $meId]);
+                    }
+                }
+            }
+        }
+
+        $updatedProfile = fetchProfileById($pdo, $meId);
+        respond(['profile' => $updatedProfile]);
+    }
+
+    respondError('Endpoint tidak ditemukan.', 404, 'NOT_FOUND');
+} catch (PDOException $e) {
+    error_log('Sakinah API DB error: ' . $e->getMessage());
+    respondError('Terjadi kendala koneksi database pada server.', 500, 'DB_ERROR');
+} catch (Throwable $e) {
+    error_log('Sakinah API error: ' . $e->getMessage());
+    respondError('Terjadi kendala internal pada server Sakinah.', 500, 'SERVER_ERROR');
+}
