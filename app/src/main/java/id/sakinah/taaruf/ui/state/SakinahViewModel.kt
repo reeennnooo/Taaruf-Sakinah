@@ -95,6 +95,9 @@ data class SakinahUiState(
     // Panel Super Admin
     val isAdminLoading: Boolean = false,
     val isAdminSaving: Boolean = false,
+    val showChangePasswordDialog: Boolean = false,
+    val isChangingPassword: Boolean = false,
+    val changePasswordError: String? = null,
     val adminParticipants: List<Profile> = emptyList(),
     val adminParticipantEmails: Map<String, String> = emptyMap(),
     val adminReports: List<AdminReportItem> = emptyList(),
@@ -1274,6 +1277,82 @@ class SakinahViewModel(
                         it.copy(snackbarMessage = friendlyError(err, "Gagal memperbarui status laporan."))
                     }
                 }
+        }
+    }
+
+    fun openChangePasswordDialog() {
+        _uiState.update {
+            it.copy(
+                showChangePasswordDialog = true,
+                changePasswordError = null
+            )
+        }
+    }
+
+    fun dismissChangePasswordDialog() {
+        if (_uiState.value.isChangingPassword) return
+        _uiState.update {
+            it.copy(
+                showChangePasswordDialog = false,
+                changePasswordError = null
+            )
+        }
+    }
+
+    fun clearChangePasswordError() {
+        _uiState.update { it.copy(changePasswordError = null) }
+    }
+
+    fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String
+    ) {
+        when {
+            currentPassword.isBlank() -> {
+                _uiState.update { it.copy(changePasswordError = "Mohon isi kata sandi saat ini.") }
+                return
+            }
+            newPassword.length < 6 -> {
+                _uiState.update { it.copy(changePasswordError = "Kata sandi baru minimal 6 karakter.") }
+                return
+            }
+            newPassword != confirmPassword -> {
+                _uiState.update { it.copy(changePasswordError = "Konfirmasi kata sandi baru tidak cocok.") }
+                return
+            }
+            newPassword == currentPassword -> {
+                _uiState.update {
+                    it.copy(changePasswordError = "Kata sandi baru harus berbeda dari kata sandi saat ini.")
+                }
+                return
+            }
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isChangingPassword = true, changePasswordError = null) }
+            runCatching {
+                repository.changePassword(
+                    currentPassword = currentPassword,
+                    newPassword = newPassword
+                )
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isChangingPassword = false,
+                        showChangePasswordDialog = false,
+                        changePasswordError = null,
+                        snackbarMessage = "Kata sandi Super Admin berhasil diperbarui."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isChangingPassword = false,
+                        changePasswordError = friendlyError(err, "Gagal memperbarui kata sandi.")
+                    )
+                }
+            }
         }
     }
 

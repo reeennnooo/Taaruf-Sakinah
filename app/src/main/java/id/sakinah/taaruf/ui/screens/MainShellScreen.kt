@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -253,6 +254,13 @@ fun SakinahRootScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = viewModel::openChangePasswordDialog) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = "Ganti kata sandi Super Admin",
+                                tint = SakinahTeal
+                            )
+                        }
                         IconButton(onClick = { viewModel.openUpdateDialog() }) {
                             Icon(
                                 imageVector = Icons.Rounded.SystemUpdate,
@@ -301,6 +309,7 @@ fun SakinahRootScreen(
                         },
                         onUpdateParticipant = viewModel::adminUpdateParticipant,
                         onUpdateReportStatus = viewModel::adminUpdateReportStatus,
+                        onOpenChangePassword = viewModel::openChangePasswordDialog,
                         onShowMessage = viewModel::showMessage
                     )
                 }
@@ -314,6 +323,15 @@ fun SakinahRootScreen(
                 isMutualMatch = true,
                 compatibilityScore = null,
                 onDismiss = viewModel::closeBiodataSheet
+            )
+        }
+        if (state.showChangePasswordDialog) {
+            ChangePasswordDialog(
+                isLoading = state.isChangingPassword,
+                errorMessage = state.changePasswordError,
+                onClearError = viewModel::clearChangePasswordError,
+                onDismiss = viewModel::dismissChangePasswordDialog,
+                onConfirm = viewModel::changePassword
             )
         }
         GlobalUpdateDialogHost(

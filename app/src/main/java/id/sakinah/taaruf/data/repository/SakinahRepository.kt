@@ -26,6 +26,7 @@ interface SakinahRepository {
     suspend fun signUp(input: SignUpInput): Profile
     suspend fun signInDemoAccount(gender: String): Profile
     suspend fun signInDemoSuperAdmin(): Profile
+    suspend fun changePassword(currentPassword: String, newPassword: String)
     suspend fun signOut()
 
     // Status Aktivitas

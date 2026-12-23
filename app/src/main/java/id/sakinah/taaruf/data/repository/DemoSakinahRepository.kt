@@ -717,6 +717,7 @@ class DemoSakinahRepository : SakinahRepository {
         credentials["ikhwan@sakinah.id"] = "sakinah123" to ikhwanMeId
         credentials["akhwat@sakinah.id"] = "sakinah123" to akhwatMeId
         credentials["admin@sakinah.id"] = "admin123" to superAdminId
+        credentials["reeennnooo@gmail.com"] = "admin123" to superAdminId
 
         participantEmails[ikhwanMeId] = "ikhwan@sakinah.id"
         participantEmails[akhwatMeId] = "akhwat@sakinah.id"
@@ -936,6 +937,25 @@ class DemoSakinahRepository : SakinahRepository {
         currentUserId = "demo-super-admin"
         touchLastActive()
         return requireActiveProfile()
+    }
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String) {
+        delay(200)
+        val uid = currentUserId
+            ?: throw IllegalStateException("Sesi masuk tidak ditemukan. Silakan masuk kembali.")
+        require(currentPassword.isNotEmpty()) { "Mohon isi kata sandi saat ini." }
+        require(newPassword.length >= 6) { "Kata sandi baru minimal 6 karakter." }
+        require(newPassword != currentPassword) { "Kata sandi baru harus berbeda dari kata sandi saat ini." }
+
+        val matchingEmails = credentials.filterValues { it.second == uid }.keys.toList()
+        val storedPassword = matchingEmails.firstNotNullOfOrNull { credentials[it]?.first }
+            ?: throw IllegalStateException("Kredensial akun tidak ditemukan.")
+        if (storedPassword != currentPassword) {
+            throw IllegalArgumentException("Kata sandi saat ini belum sesuai.")
+        }
+        matchingEmails.forEach { email ->
+            credentials[email] = newPassword to uid
+        }
     }
 
     override suspend fun signOut() {
