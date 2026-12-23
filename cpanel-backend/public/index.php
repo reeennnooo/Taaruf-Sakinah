@@ -760,6 +760,51 @@ try {
     $authUser = requireAuthUser($pdo);
     $meId = (string) $authUser['id'];
 
+    // ---- AUTH: CHANGE PASSWORD (Super Admin & pengguna terautentikasi) ----
+    if ($route === 'auth/change-password' && $method === 'POST') {
+        $body = readJsonBody();
+        $currentPassword = (string) ($body['current_password'] ?? '');
+        $newPassword = (string) ($body['new_password'] ?? '');
+
+        if ($currentPassword === '') {
+            respondError('Mohon isi kata sandi saat ini.', 400);
+        }
+        if (strlen($newPassword) < 6 || strlen($newPassword) > 128) {
+            respondError('Kata sandi baru harus terdiri dari 6 hingga 128 karakter.', 400);
+        }
+        if ($newPassword === $currentPassword) {
+            respondError('Kata sandi baru harus berbeda dari kata sandi saat ini.', 400);
+        }
+
+        $uStmt = $pdo->prepare('SELECT password_hash FROM users WHERE id = ? LIMIT 1');
+        $uStmt->execute([$meId]);
+        $currentHash = $uStmt->fetchColumn();
+
+        if (!is_string($currentHash) || !password_verify($currentPassword, $currentHash)) {
+            respondError('Kata sandi saat ini belum sesuai.', 400, 'INVALID_CURRENT_PASSWORD');
+        }
+
+        $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('UPDATE users SET password_hash = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')
+                ->execute([$newHash, $meId]);
+
+            // Cabut sesi perangkat lain agar wajib masuk ulang dengan kata sandi baru
+            $pdo->prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?')
+                ->execute([$meId, (string) $authUser['token_hash']]);
+
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        respond(['ok' => true, 'message' => 'Kata sandi berhasil diperbarui.']);
+    }
+
     // ---- ME: GET PROFILE ----
     if ($route === 'me' && $method === 'GET') {
         $profile = fetchProfileById($pdo, $meId);

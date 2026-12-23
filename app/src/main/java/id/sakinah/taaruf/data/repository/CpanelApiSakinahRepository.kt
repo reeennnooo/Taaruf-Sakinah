@@ -203,6 +203,14 @@ class CpanelApiSakinahRepository(
         throw UnsupportedOperationException("Akun Super Admin demo hanya tersedia dalam Mode Demo Lokal.")
     }
 
+    override suspend fun changePassword(currentPassword: String, newPassword: String) {
+        val body = buildJsonObject {
+            put("current_password", currentPassword)
+            put("new_password", newPassword)
+        }.toString()
+        apiClient.postJson("auth/change-password", body, requireAuth = true)
+    }
+
     override suspend fun signOut() {
         try {
             if (apiClient.hasToken()) {

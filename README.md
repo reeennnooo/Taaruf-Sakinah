@@ -40,6 +40,7 @@
    - Melihat **seluruh data peserta ta'aruf** (Ikhwan & Akhwat, aktif maupun nonaktif, nama lengkap asli, email, status moderasi chat, dan seluruh 4 bagian biodata + fitur salin CV).
    - Filter cepat berdasarkan pencarian kata kunci, jenis kelamin, 47 kota, 5 paket keanggotaan, verifikasi, dan status **Chat Diblokir**.
    - Mengelola status peserta secara aman di server (`Terverifikasi`, 5 pilihan paket, status aktif di Jelajahi, serta tombol **Buka Blokir Obrolan & Reset Peringatan**).
+   - Mendukung **Ganti Kata Sandi Super Admin** langsung dari Panel Super Admin (`POST /auth/change-password`, mencabut sesi perangkat lain otomatis).
    - Memantau & menindaklanjuti **Laporan Moderasi** serta **Riwayat Pembayaran** lintas peserta (sementara catatan istikharah pribadi `private_notes` tetap terjaga rahasia khusus pemiliknya).
 
 ---

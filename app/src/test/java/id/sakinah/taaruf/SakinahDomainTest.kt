@@ -599,4 +599,35 @@ class SakinahDomainTest {
         assertEquals("Perbaikan performa obrolan", ghRelease?.releaseNotes)
         assertTrue(ghRelease?.apkUrl?.contains("Sakinah-v1.1.9-vc19.apk") == true)
     }
+
+    @Test
+    fun superAdmin_canChangePasswordAndReloginWithNewPassword() = runBlocking {
+        val repo = DemoSakinahRepository()
+        val admin = repo.signIn("reeennnooo@gmail.com", "admin123")
+        assertTrue(admin.isSuperAdmin)
+
+        // Sandi saat ini salah harus ditolak
+        try {
+            repo.changePassword("salah123", "sandibaru99")
+            fail("Seharusnya ditolak karena kata sandi saat ini salah")
+        } catch (_: IllegalArgumentException) {
+            // Diharapkan
+        }
+
+        // Sandi baru valid berhasil diperbarui
+        repo.changePassword("admin123", "sandibaru99")
+        repo.signOut()
+
+        // Sandi lama tidak lagi berlaku
+        try {
+            repo.signIn("reeennnooo@gmail.com", "admin123")
+            fail("Sandi lama seharusnya tidak berlaku lagi")
+        } catch (_: IllegalArgumentException) {
+            // Diharapkan
+        }
+
+        // Masuk kembali dengan sandi baru berhasil
+        val relogged = repo.signIn("reeennnooo@gmail.com", "sandibaru99")
+        assertTrue(relogged.isSuperAdmin)
+    }
 }

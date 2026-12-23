@@ -118,6 +118,28 @@ class SupabaseSakinahRepository(
         throw UnsupportedOperationException("Akun Super Admin demo hanya tersedia dalam Mode Demo Lokal.")
     }
 
+    override suspend fun changePassword(currentPassword: String, newPassword: String) {
+        val userEmail = client.auth.currentUserOrNull()?.email?.trim()
+            ?: throw IllegalStateException("Sesi masuk tidak ditemukan. Silakan masuk kembali.")
+
+        require(currentPassword.isNotEmpty()) { "Mohon isi kata sandi saat ini." }
+        require(newPassword.length >= 6) { "Kata sandi baru minimal 6 karakter." }
+        require(newPassword != currentPassword) { "Kata sandi baru harus berbeda dari kata sandi saat ini." }
+
+        try {
+            client.auth.signInWith(Email) {
+                this.email = userEmail
+                this.password = currentPassword
+            }
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Kata sandi saat ini belum sesuai.")
+        }
+
+        client.auth.updateUser {
+            password = newPassword
+        }
+    }
+
     override suspend fun signOut() {
         client.auth.signOut()
     }
