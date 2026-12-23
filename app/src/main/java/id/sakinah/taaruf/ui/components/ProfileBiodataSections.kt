@@ -352,6 +352,15 @@ fun FullBiodataBottomSheet(
     onBlock: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showPhotoPreview by rememberSaveable { mutableStateOf(false) }
+
+    if (showPhotoPreview && profile.hasPhoto) {
+        PhotoPreviewDialog(
+            photoUrl = profile.photoUrl,
+            name = profile.displayName(isMutualMatch),
+            onDismiss = { showPhotoPreview = false }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -374,7 +383,11 @@ fun FullBiodataBottomSheet(
                 ProfileAvatarCircle(
                     initials = profile.avatarInitials(isMutualMatch),
                     gender = profile.genderEnum,
-                    size = 56.dp
+                    size = 60.dp,
+                    photoUrl = profile.photoUrl,
+                    onClick = if (profile.hasPhoto) {
+                        { showPhotoPreview = true }
+                    } else null
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

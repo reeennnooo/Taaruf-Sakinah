@@ -10,6 +10,8 @@ import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
+import id.sakinah.taaruf.data.model.NadzorInfo
+import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -187,6 +189,15 @@ class CpanelApiSakinahRepository(
             put("gender", input.gender.dbValue)
             put("age", input.age)
             put("city", input.city.trim())
+            if (input.photoUrl.isNotBlank()) {
+                put("photo_url", input.photoUrl)
+            }
+            if (input.waliName.isNotBlank()) {
+                put("wali_name", input.waliName.trim())
+            }
+            if (input.waliWhatsapp.isNotBlank()) {
+                put("wali_whatsapp", input.waliWhatsapp.trim())
+            }
         }.toString()
 
         val raw = apiClient.postJson("auth/signup", body, requireAuth = false)
@@ -409,6 +420,32 @@ class CpanelApiSakinahRepository(
             put("status", status)
         }.toString()
         apiClient.postJson("admin/reports/update", body, requireAuth = true)
+    }
+
+    override suspend fun fetchNadzorInfo(partnerId: String): NadzorInfo {
+        val raw = apiClient.getJson(
+            route = "nadzor",
+            queryParams = mapOf("partner_id" to partnerId),
+            requireAuth = true
+        )
+        return json.decodeFromString<NadzorInfo>(raw)
+    }
+
+    override suspend fun saveNadzorAndRequestWali(
+        partnerId: String,
+        input: NadzorScheduleInput
+    ): NadzorInfo {
+        val body = buildJsonObject {
+            put("partner_id", partnerId)
+            put("nadzor_day", input.day.trim())
+            put("nadzor_date", input.date)
+            put("nadzor_month", input.month.trim())
+            put("nadzor_year", input.year)
+            put("nadzor_time", input.time.trim())
+            put("notes", input.notes.trim())
+        }.toString()
+        val raw = apiClient.postJson("nadzor/save", body, requireAuth = true)
+        return json.decodeFromString<NadzorInfo>(raw)
     }
 
     companion object {

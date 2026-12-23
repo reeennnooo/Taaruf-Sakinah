@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Payment
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
@@ -82,11 +83,14 @@ import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.CvFormatter
+import id.sakinah.taaruf.domain.PhotoImageHelper
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
+import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.PlanTierBadge
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.SakinahCard
 import id.sakinah.taaruf.ui.components.SakinahDropdownField
+import id.sakinah.taaruf.ui.components.SakinahHeroBanner
 import id.sakinah.taaruf.ui.components.VerifiedBadge
 import id.sakinah.taaruf.ui.state.SakinahUiState
 import id.sakinah.taaruf.ui.theme.ActiveGreen
@@ -100,12 +104,15 @@ import id.sakinah.taaruf.ui.theme.SakinahRoseSoft
 import id.sakinah.taaruf.ui.theme.SakinahSurface
 import id.sakinah.taaruf.ui.theme.SakinahTeal
 import id.sakinah.taaruf.ui.theme.SakinahTealDark
+import id.sakinah.taaruf.ui.theme.SakinahTealGlow
 import id.sakinah.taaruf.ui.theme.SakinahTealSoft
 import id.sakinah.taaruf.ui.theme.SakinahTextMuted
 import id.sakinah.taaruf.ui.theme.SakinahTextPrimary
 import id.sakinah.taaruf.ui.theme.SakinahTextSecondary
 import id.sakinah.taaruf.ui.theme.WarningAmber
 import id.sakinah.taaruf.ui.theme.WarningAmberSoft
+import id.sakinah.taaruf.ui.theme.WhatsAppGreen
+import id.sakinah.taaruf.ui.theme.WhatsAppGreenSoft
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -160,34 +167,32 @@ fun SuperAdminScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Banner Pengantar Super Admin
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = SakinahTealSoft,
-            border = BorderStroke(1.dp, SakinahTeal.copy(alpha = 0.3f)),
-            modifier = Modifier.fillMaxWidth()
+        SakinahHeroBanner(
+            gradientColors = listOf(SakinahTealDark, SakinahTeal, SakinahTealGlow),
+            contentPadding = PaddingValues(16.dp)
         ) {
             Row(
-                modifier = Modifier.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AdminPanelSettings,
                     contentDescription = null,
-                    tint = SakinahTeal,
-                    modifier = Modifier.size(28.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Dasbor Super Admin Sakinah",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SakinahTealDark,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Pantau seluruh peserta Ikhwan & Akhwat, biodata lengkap, verifikasi, buka blokir obrolan, moderasi laporan, serta transaksi Midtrans.",
+                        text = "Pantau seluruh peserta Ikhwan & Akhwat, foto, kontak wali, verifikasi, buka blokir obrolan, laporan, serta transaksi Midtrans.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = SakinahTealDark
+                        color = Color.White.copy(alpha = 0.9f)
                     )
                 }
             }
@@ -591,6 +596,16 @@ private fun AdminParticipantCard(
     onManage: () -> Unit,
     onCopyCv: () -> Unit
 ) {
+    var showPhotoPreview by remember { mutableStateOf(false) }
+
+    if (showPhotoPreview && profile.hasPhoto) {
+        PhotoPreviewDialog(
+            photoUrl = profile.photoUrl,
+            name = profile.name,
+            onDismiss = { showPhotoPreview = false }
+        )
+    }
+
     SakinahCard(
         borderColor = if (profile.isActive) SakinahRoseBorder else DangerRed.copy(alpha = 0.45f)
     ) {
@@ -601,7 +616,11 @@ private fun AdminParticipantCard(
             ProfileAvatarCircle(
                 initials = profile.avatarInitials(isMutualMatch = true),
                 gender = profile.genderEnum,
-                size = 50.dp
+                size = 54.dp,
+                photoUrl = profile.photoUrl,
+                onClick = if (profile.hasPhoto) {
+                    { showPhotoPreview = true }
+                } else null
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -637,6 +656,40 @@ private fun AdminParticipantCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = SakinahTextSecondary
                         )
+                    }
+                }
+
+                if (profile.genderEnum == Gender.AKHWAT && profile.waliWhatsapp.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = WhatsAppGreenSoft
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Phone,
+                                contentDescription = null,
+                                tint = WhatsAppGreen,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append("WA Wali: ")
+                                    append(PhotoImageHelper.formatDisplayWhatsapp(profile.waliWhatsapp))
+                                    if (profile.waliName.isNotBlank()) {
+                                        append(" (${profile.waliName})")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WhatsAppGreen,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

@@ -65,6 +65,7 @@ import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.ui.components.CompatibilityBadge
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
+import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.PlanTierBadge
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.ProfileBiodataAccordion
@@ -442,6 +443,16 @@ private fun ExploreCandidateCard(
     onReport: () -> Unit,
     onBlock: () -> Unit
 ) {
+    var showPhotoPreview by remember(candidate.id) { mutableStateOf(false) }
+
+    if (showPhotoPreview && candidate.hasPhoto) {
+        PhotoPreviewDialog(
+            photoUrl = candidate.photoUrl,
+            name = candidate.displayName(isMutualMatch = false),
+            onDismiss = { showPhotoPreview = false }
+        )
+    }
+
     SakinahCard(contentPadding = PaddingValues(16.dp)) {
         // Header Profil Calon
         Row(
@@ -451,7 +462,11 @@ private fun ExploreCandidateCard(
             ProfileAvatarCircle(
                 initials = candidate.avatarInitials(isMutualMatch = false),
                 gender = candidate.genderEnum,
-                size = 58.dp
+                size = 64.dp,
+                photoUrl = candidate.photoUrl,
+                onClick = if (candidate.hasPhoto) {
+                    { showPhotoPreview = true }
+                } else null
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

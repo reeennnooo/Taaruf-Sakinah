@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS profiles (
     chat_warning_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
     is_chat_blocked TINYINT(1) NOT NULL DEFAULT 0,
     chat_blocked_reason VARCHAR(255) NOT NULL DEFAULT '',
+    photo_url MEDIUMTEXT NULL,
+    wali_name VARCHAR(100) NOT NULL DEFAULT '',
+    wali_whatsapp VARCHAR(30) NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -198,4 +201,32 @@ CREATE TABLE IF NOT EXISTS payment_orders (
     CONSTRAINT fk_payment_orders_user
         FOREIGN KEY (user_id) REFERENCES profiles (id) ON DELETE CASCADE,
     CONSTRAINT chk_payment_orders_amount CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 8. PERMINTAAN KONTAK WALI & PENJADWALAN NADZOR (KHUSUS PASANGAN SALING COCOK)
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS nadzor_requests (
+    id CHAR(36) NOT NULL,
+    ikhwan_id CHAR(36) NOT NULL,
+    akhwat_id CHAR(36) NOT NULL,
+    wali_requested TINYINT(1) NOT NULL DEFAULT 0,
+    nadzor_day VARCHAR(20) NOT NULL DEFAULT '',
+    nadzor_date TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    nadzor_month VARCHAR(20) NOT NULL DEFAULT '',
+    nadzor_year SMALLINT UNSIGNED NOT NULL DEFAULT 2026,
+    nadzor_time VARCHAR(20) NOT NULL DEFAULT '',
+    notes TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_nadzor_pair (ikhwan_id, akhwat_id),
+    KEY idx_nadzor_ikhwan (ikhwan_id),
+    KEY idx_nadzor_akhwat (akhwat_id),
+    CONSTRAINT fk_nadzor_ikhwan
+        FOREIGN KEY (ikhwan_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT fk_nadzor_akhwat
+        FOREIGN KEY (akhwat_id) REFERENCES profiles (id) ON DELETE CASCADE,
+    CONSTRAINT chk_nadzor_no_self CHECK (ikhwan_id <> akhwat_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

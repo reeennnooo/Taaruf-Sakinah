@@ -13,6 +13,8 @@ import id.sakinah.taaruf.data.model.ExploreSortOption
 import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.MessageRecord
+import id.sakinah.taaruf.data.model.NadzorInfo
+import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.Profile
@@ -71,6 +73,9 @@ data class SakinahUiState(
     val chatInbox: ChatInboxData = ChatInboxData(),
     val activeChatPartner: Profile? = null,
     val activeChatIsMutual: Boolean = false,
+    val activeNadzorInfo: NadzorInfo? = null,
+    val isNadzorLoading: Boolean = false,
+    val isSavingNadzor: Boolean = false,
     val chatMessages: List<MessageRecord> = emptyList(),
     val isChatLoading: Boolean = false,
     val isSendingMessage: Boolean = false,
@@ -290,8 +295,12 @@ class SakinahViewModel(
         name: String,
         gender: Gender,
         age: Int,
-        city: String
+        city: String,
+        photoUrl: String = "",
+        waliName: String = "",
+        waliWhatsapp: String = ""
     ) {
+        val cleanWaliDigits = waliWhatsapp.filter { it.isDigit() }
         when {
             email.isBlank() || !email.contains("@") -> {
                 _uiState.update { it.copy(authError = "Mohon masukkan alamat email yang valid.") }
@@ -311,6 +320,12 @@ class SakinahViewModel(
                 }
                 return
             }
+            gender == Gender.AKHWAT && waliWhatsapp.isNotBlank() && cleanWaliDigits.length < 9 -> {
+                _uiState.update {
+                    it.copy(authError = "Nomor WhatsApp Wali tidak valid (minimal 9 digit angka, mis. 081234567890).")
+                }
+                return
+            }
         }
 
         viewModelScope.launch {
@@ -323,7 +338,10 @@ class SakinahViewModel(
                         name = name,
                         gender = gender,
                         age = age,
-                        city = city
+                        city = city,
+                        photoUrl = photoUrl,
+                        waliName = if (gender == Gender.AKHWAT) waliName.trim() else "",
+                        waliWhatsapp = if (gender == Gender.AKHWAT) waliWhatsapp.trim() else ""
                     )
                 )
             }.onSuccess { profile ->
@@ -695,6 +713,9 @@ class SakinahViewModel(
             it.copy(
                 activeChatPartner = partner,
                 activeChatIsMutual = resolvedMutual,
+                activeNadzorInfo = null,
+                isNadzorLoading = resolvedMutual,
+                isSavingNadzor = false,
                 chatMessages = emptyList(),
                 isChatLoading = true
             )
@@ -725,6 +746,24 @@ class SakinahViewModel(
             }
         }
 
+        if (resolvedMutual) {
+            viewModelScope.launch {
+                runCatching { repository.fetchNadzorInfo(partner.id) }
+                    .onSuccess { info ->
+                        _uiState.update { state ->
+                            if (state.activeChatPartner?.id == partner.id) {
+                                state.copy(activeNadzorInfo = info, isNadzorLoading = false)
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                    .onFailure {
+                        _uiState.update { it.copy(isNadzorLoading = false) }
+                    }
+            }
+        }
+
         chatObserverJob = viewModelScope.launch {
             repository.observeMessages(partner.id)
                 .catch { /* Abaikan gangguan koneksi sesaat */ }
@@ -745,11 +784,86 @@ class SakinahViewModel(
             it.copy(
                 activeChatPartner = null,
                 activeChatIsMutual = false,
+                activeNadzorInfo = null,
+                isNadzorLoading = false,
+                isSavingNadzor = false,
                 chatMessages = emptyList(),
                 isChatLoading = false
             )
         }
         refreshChatInbox()
+    }
+
+    fun requestWaliContactOnly() {
+        val partner = _uiState.value.activeChatPartner ?: return
+        if (!_uiState.value.activeChatIsMutual) {
+            _uiState.update {
+                it.copy(snackbarMessage = "Kontak wali hanya tersedia untuk pasangan saling cocok.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingNadzor = true) }
+            runCatching {
+                repository.saveNadzorAndRequestWali(partner.id, NadzorScheduleInput())
+            }.onSuccess { info ->
+                _uiState.update { state ->
+                    val msg = if (info.waliWhatsapp.isNotBlank()) {
+                        "Alhamdulillah, nomor WhatsApp Wali telah ditampilkan. Silakan hubungi dengan penuh adab."
+                    } else {
+                        "Permintaan kontak wali tercatat. Calon pasangan belum melengkapi nomor WA Wali di profilnya."
+                    }
+                    state.copy(
+                        activeNadzorInfo = info,
+                        isSavingNadzor = false,
+                        snackbarMessage = msg
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingNadzor = false,
+                        snackbarMessage = friendlyError(err, "Belum dapat memproses permintaan nomor WA Wali.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveNadzorSchedule(input: NadzorScheduleInput) {
+        val partner = _uiState.value.activeChatPartner ?: return
+        if (!_uiState.value.activeChatIsMutual) {
+            _uiState.update {
+                it.copy(snackbarMessage = "Jadwal nadzor hanya tersedia untuk pasangan saling cocok.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingNadzor = true) }
+            runCatching {
+                repository.saveNadzorAndRequestWali(partner.id, input)
+            }.onSuccess { info ->
+                _uiState.update { state ->
+                    val msg = if (info.waliWhatsapp.isNotBlank()) {
+                        "Jadwal nadzor (${info.formattedSchedule()}) tersimpan & Nomor WA Wali kini ditampilkan."
+                    } else {
+                        "Jadwal nadzor (${info.formattedSchedule()}) tersimpan. Calon pasangan belum mencantumkan nomor WA Wali."
+                    }
+                    state.copy(
+                        activeNadzorInfo = info,
+                        isSavingNadzor = false,
+                        snackbarMessage = msg
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingNadzor = false,
+                        snackbarMessage = friendlyError(err, "Gagal menyimpan jadwal nadzor.")
+                    )
+                }
+            }
+        }
     }
 
     fun sendChatMessage(text: String) {

@@ -4,6 +4,8 @@ import id.sakinah.taaruf.data.model.BiodataMendalam
 import id.sakinah.taaruf.data.model.ChatModerationException
 import id.sakinah.taaruf.data.model.CiriKarakter
 import id.sakinah.taaruf.data.model.Gender
+import id.sakinah.taaruf.data.model.NadzorInfo
+import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.QaAgama
@@ -12,6 +14,7 @@ import id.sakinah.taaruf.data.model.QuotaExceededException
 import id.sakinah.taaruf.data.model.QuotaKind
 import id.sakinah.taaruf.data.model.QuranDetail
 import id.sakinah.taaruf.data.model.SakinahConstants
+import id.sakinah.taaruf.data.model.SignUpInput
 import id.sakinah.taaruf.data.remote.CpanelErrorEnvelope
 import id.sakinah.taaruf.data.remote.SupabaseClientProvider
 import id.sakinah.taaruf.data.repository.CpanelAdminDashboardDto
@@ -24,6 +27,7 @@ import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.domain.ContactInfoDetector
 import id.sakinah.taaruf.domain.CvFormatter
+import id.sakinah.taaruf.domain.PhotoImageHelper
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Instant
 import org.junit.Assert.assertEquals
@@ -598,5 +602,156 @@ class SakinahDomainTest {
         assertEquals("1.1.9", ghRelease?.versionName)
         assertEquals("Perbaikan performa obrolan", ghRelease?.releaseNotes)
         assertTrue(ghRelease?.apkUrl?.contains("Sakinah-v1.1.9-vc19.apk") == true)
+    }
+
+    @Test
+    fun photoImageHelper_normalizesAndBuildsWaliWhatsappUrl() {
+        assertEquals("6281234567890", PhotoImageHelper.normalizeWhatsappForWaMe("0812-3456-7890"))
+        assertEquals("6281234567890", PhotoImageHelper.normalizeWhatsappForWaMe("+62 812 3456 7890"))
+        assertEquals("0812-3456-7890", PhotoImageHelper.formatDisplayWhatsapp("081234567890"))
+        assertEquals("0812-3456-7890", PhotoImageHelper.formatDisplayWhatsapp("6281234567890"))
+
+        val sampleNadzor = NadzorInfo(
+            partnerId = "p-1",
+            waliRequested = true,
+            hasWaliContact = true,
+            waliName = "Bapak Drs. Ahmad Fauzi (Ayah)",
+            waliWhatsapp = "0812-3456-7890",
+            nadzorDay = "Ahad",
+            nadzorDate = 18,
+            nadzorMonth = "Mei",
+            nadzorYear = 2026,
+            nadzorTime = "10:00 WIB",
+            notes = "Bertemu di rumah keluarga"
+        )
+        val url = PhotoImageHelper.buildWaliWhatsappUrl(
+            waliWhatsapp = "0812-3456-7890",
+            ikhwanName = "Ahmad Fauzan",
+            akhwatName = "Nadia Khairunnisa",
+            nadzorInfo = sampleNadzor
+        )
+        assertTrue(url.startsWith("https://wa.me/6281234567890?text="))
+        assertTrue(url.contains("Ahmad") && url.contains("Nadia") && url.contains("18") && url.contains("Mei"))
+    }
+
+    @Test
+    fun demoNadzorFlow_protectsWaliNumberUntilMutualMatchAndIkhwanRequest() = runBlocking {
+        val repo = DemoSakinahRepository()
+        val fakeAkhwatPhoto = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/"
+        val fakeIkhwanPhoto = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/"
+
+        // 1. Akhwat mendaftar lengkap dengan foto & nomor WA wali
+        val akhwat = repo.signUp(
+            SignUpInput(
+                email = "khadijah.baru@contoh.id",
+                password = "password123",
+                name = "Khadijah Putri",
+                gender = Gender.AKHWAT,
+                age = 24,
+                city = "Bandung",
+                photoUrl = fakeAkhwatPhoto,
+                waliName = "Bapak H. Abdullah (Ayah)",
+                waliWhatsapp = "0813-9988-7766"
+            )
+        )
+        assertEquals(fakeAkhwatPhoto, akhwat.photoUrl)
+        assertTrue(akhwat.hasWaliContact)
+        assertEquals("081399887766", akhwat.waliWhatsapp)
+
+        // 2. Ikhwan baru mendaftar dengan foto profil & melihat Khadijah di Explore — foto tampil, tapi WA Wali HARUS rahasia
+        val ikhwan = repo.signUp(
+            SignUpInput(
+                email = "zaid.baru@contoh.id",
+                password = "password123",
+                name = "Zaid Al-Harits",
+                gender = Gender.IKHWAN,
+                age = 27,
+                city = "Bandung",
+                photoUrl = fakeIkhwanPhoto
+            )
+        )
+        assertEquals(fakeIkhwanPhoto, ikhwan.photoUrl)
+
+        val khadijahInExplore = repo.fetchExploreCandidates().first { it.id == akhwat.id }
+        assertEquals(fakeAkhwatPhoto, khadijahInExplore.photoUrl)
+        assertTrue(khadijahInExplore.hasWaliContact)
+        assertEquals("", khadijahInExplore.waliWhatsapp)
+        assertEquals("", khadijahInExplore.waliName)
+
+        // 3. Ikhwan menyukai Khadijah (belum saling cocok) -> belum boleh meminta WA wali
+        val likeResult = repo.likeProfile(khadijahInExplore)
+        assertFalse(likeResult.isMutualMatch)
+        try {
+            repo.saveNadzorAndRequestWali(akhwat.id, NadzorScheduleInput())
+            fail("Seharusnya ditolak sebelum saling cocok")
+        } catch (_: IllegalStateException) {
+            // Diharapkan ditolak
+        }
+
+        // 4. Khadijah menyukai balik Ikhwan -> Saling Cocok!
+        repo.signIn("khadijah.baru@contoh.id", "password123")
+        val mutualResult = repo.likeProfile(ikhwan)
+        assertTrue(mutualResult.isMutualMatch)
+
+        // 5. Ikhwan membuka obrolan -> sebelum klik Hubungi Wali / Tentukan Waktu Nadzor, WA wali tetap tersembunyi
+        repo.signIn("zaid.baru@contoh.id", "password123")
+        val initialNadzor = repo.fetchNadzorInfo(akhwat.id)
+        assertFalse(initialNadzor.waliRequested)
+        assertTrue(initialNadzor.hasWaliContact)
+        assertEquals("", initialNadzor.waliWhatsapp)
+        assertFalse(initialNadzor.hasSchedule)
+
+        // 6. Ikhwan menentukan waktu Nadzor (Hari, Tanggal, Bulan, Tahun, Jam) -> jadwal tersimpan & WA Wali otomatis tampil!
+        val savedNadzor = repo.saveNadzorAndRequestWali(
+            partnerId = akhwat.id,
+            input = NadzorScheduleInput(
+                day = "Ahad",
+                date = 18,
+                month = "Mei",
+                year = 2026,
+                time = "10:00 WIB",
+                notes = "Silaturahim ke rumah orang tua didampingi wali"
+            )
+        )
+        assertTrue(savedNadzor.waliRequested)
+        assertTrue(savedNadzor.hasSchedule)
+        assertEquals("Ahad, 18 Mei 2026 • Pukul 10:00 WIB", savedNadzor.formattedSchedule())
+        assertEquals("Bapak H. Abdullah (Ayah)", savedNadzor.waliName)
+        assertEquals("081399887766", savedNadzor.waliWhatsapp)
+
+        // 7. Pihak Akhwat juga melihat jadwal Nadzor yang diajukan Ikhwan
+        repo.signIn("khadijah.baru@contoh.id", "password123")
+        val akhwatView = repo.fetchNadzorInfo(ikhwan.id)
+        assertTrue(akhwatView.waliRequested)
+        assertEquals("Ahad, 18 Mei 2026 • Pukul 10:00 WIB", akhwatView.formattedSchedule())
+    }
+
+    @Test
+    fun cpanelNadzorJson_deserializesCorrectly() {
+        val json = SupabaseClientProvider.json
+        val raw = """
+            {
+              "partner_id": "e0f0ecbc-1c12-4416-b9d3-23c68c02fa04",
+              "wali_requested": true,
+              "has_wali_contact": true,
+              "wali_name": "Bapak Drs. Ahmad Fauzi (Ayah)",
+              "wali_whatsapp": "081234567802",
+              "nadzor_day": "Sabtu",
+              "nadzor_date": 24,
+              "nadzor_month": "Mei",
+              "nadzor_year": 2026,
+              "nadzor_time": "14:00 WIB",
+              "notes": "Bertemu di rumah keluarga",
+              "updated_at": "2026-12-23T08:00:00Z"
+            }
+        """.trimIndent()
+
+        val parsed = json.decodeFromString<NadzorInfo>(raw)
+        assertTrue(parsed.waliRequested)
+        assertTrue(parsed.hasWaliContact)
+        assertTrue(parsed.hasSchedule)
+        assertEquals("Sabtu, 24 Mei 2026 • Pukul 14:00 WIB", parsed.formattedSchedule())
+        assertEquals("Bapak Drs. Ahmad Fauzi (Ayah)", parsed.waliName)
+        assertEquals("081234567802", parsed.waliWhatsapp)
     }
 }

@@ -138,4 +138,49 @@ object SakinahConstants {
         "Teknologi",
         "Traveling Syar'i"
     )
+
+    // Pilihan Jadwal Nadzor (Hari, Tanggal, Bulan, Tahun, Jam)
+    val NADZOR_DAYS = listOf(
+        "Senin",
+        "Selasa",
+        "Rabu",
+        "Kamis",
+        "Jumat",
+        "Sabtu",
+        "Ahad"
+    )
+
+    val NADZOR_DATES: List<Int> = (1..31).toList()
+
+    val NADZOR_MONTHS = listOf(
+        "Januari",
+        "Februari",
+        "Maret",
+        "April",
+        "Mei",
+        "Juni",
+        "Juli",
+        "Agustus",
+        "September",
+        "Oktober",
+        "November",
+        "Desember"
+    )
+
+    val NADZOR_YEARS = listOf(2026, 2027, 2028)
+
+    val NADZOR_TIMES = listOf(
+        "08:00 WIB",
+        "09:00 WIB",
+        "10:00 WIB",
+        "11:00 WIB",
+        "13:00 WIB",
+        "14:00 WIB",
+        "15:00 WIB",
+        "16:00 WIB",
+        "17:00 WIB",
+        "19:00 WIB",
+        "20:00 WIB",
+        "21:00 WIB"
+    )
 }

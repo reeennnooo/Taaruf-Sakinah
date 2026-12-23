@@ -212,12 +212,17 @@ data class Profile(
     @SerialName("chat_warning_count") val chatWarningCount: Int = 0,
     @SerialName("is_chat_blocked") val isChatBlocked: Boolean = false,
     @SerialName("chat_blocked_reason") val chatBlockedReason: String = "",
+    @SerialName("photo_url") val photoUrl: String = "",
+    @SerialName("has_wali_contact") val hasWaliContact: Boolean = false,
+    @SerialName("wali_name") val waliName: String = "",
+    @SerialName("wali_whatsapp") val waliWhatsapp: String = "",
     @SerialName("created_at") val createdAt: String = ""
 ) {
     val genderEnum: Gender get() = Gender.fromDb(gender)
     val planEnum: PlanTier get() = PlanTier.fromDb(planTier)
     val roleEnum: UserRole get() = UserRole.fromDb(role)
     val isSuperAdmin: Boolean get() = roleEnum == UserRole.SUPER_ADMIN
+    val hasPhoto: Boolean get() = photoUrl.isNotBlank()
 
     /**
      * Jika peserta mengaktifkan privasi sembunyikan nama lengkap sebelum saling cocok,
@@ -259,7 +264,7 @@ data class Profile(
 
 /**
  * Payload pembaruan profil yang sengaja tidak menyertakan plan_tier dan is_verified
- * karena kedua kolom tersebut dilindungi oleh trigger PostgreSQL di sisi server.
+ * karena kedua kolom tersebut dilindungi oleh trigger di sisi server.
  */
 @Serializable
 data class ProfileUpdatePayload(
@@ -275,7 +280,28 @@ data class ProfileUpdatePayload(
     @SerialName("qa_agama") val qaAgama: QaAgama,
     @SerialName("qa_nikah") val qaNikah: QaNikah,
     @SerialName("is_active") val isActive: Boolean,
-    @SerialName("hide_full_name_until_match") val hideFullNameUntilMatch: Boolean
+    @SerialName("hide_full_name_until_match") val hideFullNameUntilMatch: Boolean,
+    @SerialName("photo_url") val photoUrl: String = "",
+    @SerialName("wali_name") val waliName: String = "",
+    @SerialName("wali_whatsapp") val waliWhatsapp: String = ""
+)
+
+@Serializable
+data class SupabaseProfileUpdatePayload(
+    @SerialName("name") val name: String,
+    @SerialName("age") val age: Int,
+    @SerialName("city") val city: String,
+    @SerialName("job") val job: String,
+    @SerialName("bio") val bio: String,
+    @SerialName("interests") val interests: List<String>,
+    @SerialName("ciri_karakter") val ciriKarakter: CiriKarakter,
+    @SerialName("quran_detail") val quranDetail: QuranDetail,
+    @SerialName("biodata") val biodata: BiodataMendalam,
+    @SerialName("qa_agama") val qaAgama: QaAgama,
+    @SerialName("qa_nikah") val qaNikah: QaNikah,
+    @SerialName("is_active") val isActive: Boolean,
+    @SerialName("hide_full_name_until_match") val hideFullNameUntilMatch: Boolean,
+    @SerialName("photo_url") val photoUrl: String = ""
 )
 
 @Serializable
@@ -284,7 +310,8 @@ data class ProfileInsertPayload(
     @SerialName("name") val name: String,
     @SerialName("gender") val gender: String,
     @SerialName("age") val age: Int,
-    @SerialName("city") val city: String
+    @SerialName("city") val city: String,
+    @SerialName("photo_url") val photoUrl: String = ""
 )
 
 @Serializable
@@ -389,7 +416,64 @@ data class SignUpInput(
     val name: String,
     val gender: Gender,
     val age: Int,
-    val city: String
+    val city: String,
+    val photoUrl: String = "",
+    val waliName: String = "",
+    val waliWhatsapp: String = ""
+)
+
+@Serializable
+data class NadzorInfo(
+    @SerialName("partner_id") val partnerId: String = "",
+    @SerialName("wali_requested") val waliRequested: Boolean = false,
+    @SerialName("has_wali_contact") val hasWaliContact: Boolean = false,
+    @SerialName("wali_name") val waliName: String = "",
+    @SerialName("wali_whatsapp") val waliWhatsapp: String = "",
+    @SerialName("nadzor_day") val nadzorDay: String = "",
+    @SerialName("nadzor_date") val nadzorDate: Int = 0,
+    @SerialName("nadzor_month") val nadzorMonth: String = "",
+    @SerialName("nadzor_year") val nadzorYear: Int = 2026,
+    @SerialName("nadzor_time") val nadzorTime: String = "",
+    @SerialName("notes") val notes: String = "",
+    @SerialName("updated_at") val updatedAt: String? = null
+) {
+    val hasSchedule: Boolean
+        get() = nadzorDay.isNotBlank() &&
+            nadzorDate in 1..31 &&
+            nadzorMonth.isNotBlank() &&
+            nadzorTime.isNotBlank()
+
+    fun formattedSchedule(): String {
+        if (!hasSchedule) return ""
+        return "$nadzorDay, $nadzorDate $nadzorMonth $nadzorYear • Pukul $nadzorTime"
+    }
+}
+
+data class NadzorScheduleInput(
+    val day: String = "",
+    val date: Int = 0,
+    val month: String = "",
+    val year: Int = 2026,
+    val time: String = "",
+    val notes: String = ""
+)
+
+@Serializable
+data class WaliContactRecord(
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("wali_name") val waliName: String = "",
+    @SerialName("wali_whatsapp") val waliWhatsapp: String = ""
+)
+
+@Serializable
+data class SaveNadzorRpcParams(
+    @SerialName("p_partner_id") val partnerId: String,
+    @SerialName("p_nadzor_day") val nadzorDay: String = "",
+    @SerialName("p_nadzor_date") val nadzorDate: Int = 0,
+    @SerialName("p_nadzor_month") val nadzorMonth: String = "",
+    @SerialName("p_nadzor_year") val nadzorYear: Int = 2026,
+    @SerialName("p_nadzor_time") val nadzorTime: String = "",
+    @SerialName("p_notes") val notes: String = ""
 )
 
 data class MatchSummary(

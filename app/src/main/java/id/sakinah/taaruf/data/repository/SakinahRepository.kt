@@ -7,6 +7,8 @@ import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
+import id.sakinah.taaruf.data.model.NadzorInfo
+import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -49,6 +51,10 @@ interface SakinahRepository {
     suspend fun fetchMessages(partnerId: String): List<MessageRecord>
     fun observeMessages(partnerId: String): Flow<MessageRecord>
     suspend fun sendMessage(partnerId: String, content: String): MessageRecord
+
+    // Permintaan Nomor WA Wali & Penjadwalan Nadzor (khusus Saling Cocok)
+    suspend fun fetchNadzorInfo(partnerId: String): NadzorInfo
+    suspend fun saveNadzorAndRequestWali(partnerId: String, input: NadzorScheduleInput): NadzorInfo
 
     // Moderasi (Blokir & Lapor)
     suspend fun blockUser(targetUserId: String)

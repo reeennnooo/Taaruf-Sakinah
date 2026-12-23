@@ -25,11 +25,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SupervisorAccount
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -50,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,11 +68,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import id.sakinah.taaruf.BuildConfig
 import id.sakinah.taaruf.data.model.BiodataMendalam
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.CiriKarakter
-import androidx.compose.material.icons.rounded.SystemUpdate
-import id.sakinah.taaruf.BuildConfig
+import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.ProfileUpdatePayload
 import id.sakinah.taaruf.data.model.QaAgama
@@ -73,21 +81,32 @@ import id.sakinah.taaruf.data.model.QuranDetail
 import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.data.update.AppUpdateInfo
 import id.sakinah.taaruf.domain.CvFormatter
+import id.sakinah.taaruf.domain.PhotoImageHelper
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
+import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.PlanTierBadge
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.SakinahCard
 import id.sakinah.taaruf.ui.components.SakinahDropdownField
+import id.sakinah.taaruf.ui.components.SakinahHeroBanner
 import id.sakinah.taaruf.ui.components.VerifiedBadge
 import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
+import id.sakinah.taaruf.ui.theme.SakinahRoseDark
+import id.sakinah.taaruf.ui.theme.SakinahRoseGlow
 import id.sakinah.taaruf.ui.theme.SakinahSurface
 import id.sakinah.taaruf.ui.theme.SakinahTeal
+import id.sakinah.taaruf.ui.theme.SakinahTealDark
+import id.sakinah.taaruf.ui.theme.SakinahTealGlow
+import id.sakinah.taaruf.ui.theme.SakinahTealSoft
 import id.sakinah.taaruf.ui.theme.SakinahTextMuted
 import id.sakinah.taaruf.ui.theme.SakinahTextPrimary
 import id.sakinah.taaruf.ui.theme.SakinahTextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -106,6 +125,7 @@ fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     // State form lengkap (diinisialisasi berdasarkan profile.id agar tidak reset saat mengetik)
     var name by remember(profile.id) { mutableStateOf(profile.name) }
@@ -115,6 +135,13 @@ fun ProfileScreen(
     var bio by remember(profile.id) { mutableStateOf(profile.bio) }
     var selectedInterests by remember(profile.id) { mutableStateOf(profile.interests) }
     var customInterest by remember { mutableStateOf("") }
+
+    // Foto profil & Kontak Wali (khusus Akhwat)
+    var photoUrl by remember(profile.id, profile.photoUrl) { mutableStateOf(profile.photoUrl) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+    var showPhotoPreview by remember { mutableStateOf(false) }
+    var waliName by remember(profile.id, profile.waliName) { mutableStateOf(profile.waliName) }
+    var waliWhatsapp by remember(profile.id, profile.waliWhatsapp) { mutableStateOf(profile.waliWhatsapp) }
 
     // Pengaturan privasi
     var hideFullNameUntilMatch by remember(profile.id) { mutableStateOf(profile.hideFullNameUntilMatch) }
@@ -166,6 +193,10 @@ fun ProfileScreen(
         job = job.trim(),
         bio = bio.trim(),
         interests = selectedInterests,
+        photoUrl = photoUrl,
+        waliName = if (profile.genderEnum == Gender.AKHWAT) waliName.trim() else "",
+        waliWhatsapp = if (profile.genderEnum == Gender.AKHWAT) waliWhatsapp.trim() else "",
+        hasWaliContact = profile.genderEnum == Gender.AKHWAT && waliWhatsapp.isNotBlank(),
         hideFullNameUntilMatch = hideFullNameUntilMatch,
         isActive = isActiveInExplore,
         ciriKarakter = CiriKarakter(
@@ -227,9 +258,32 @@ fun ProfileScreen(
                 qaAgama = draft.qaAgama,
                 qaNikah = draft.qaNikah,
                 isActive = draft.isActive,
-                hideFullNameUntilMatch = draft.hideFullNameUntilMatch
+                hideFullNameUntilMatch = draft.hideFullNameUntilMatch,
+                photoUrl = draft.photoUrl,
+                waliName = draft.waliName,
+                waliWhatsapp = draft.waliWhatsapp
             )
         )
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            isProcessingPhoto = true
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) {
+                    runCatching { PhotoImageHelper.encodeImageUriToDataUrl(context, uri) }.getOrNull()
+                }
+                isProcessingPhoto = false
+                if (encoded != null) {
+                    photoUrl = encoded
+                    onShowMessage("Foto profil dipilih. Ketuk 'Simpan Perubahan' di bawah untuk menyimpan.")
+                } else {
+                    onShowMessage("Gagal memproses foto. Silakan pilih berkas JPG atau PNG lainnya.")
+                }
+            }
+        }
     }
 
     // Storage Access Framework untuk menyimpan CV Ta'aruf sebagai berkas .txt
@@ -250,7 +304,20 @@ fun ProfileScreen(
         }
     }
 
+    if (showPhotoPreview && photoUrl.isNotBlank()) {
+        PhotoPreviewDialog(
+            photoUrl = photoUrl,
+            name = name.ifBlank { profile.name },
+            onDismiss = { showPhotoPreview = false }
+        )
+    }
+
     val ageOptions = remember { (SakinahConstants.MIN_AGE..SakinahConstants.MAX_AGE).map { "$it tahun" } }
+    val heroGradient = if (profile.genderEnum == Gender.AKHWAT) {
+        listOf(SakinahRoseDark, SakinahRose, SakinahRoseGlow)
+    } else {
+        listOf(SakinahTealDark, SakinahTeal, SakinahTealGlow)
+    }
 
     Column(
         modifier = Modifier
@@ -261,8 +328,8 @@ fun ProfileScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header Ringkasan Akun & Paket
-        SakinahCard {
+        // Hero Header Modern Akun, Foto Profil & Paket
+        SakinahHeroBanner(gradientColors = heroGradient) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -270,47 +337,192 @@ fun ProfileScreen(
                 ProfileAvatarCircle(
                     initials = profile.avatarInitials(isMutualMatch = true),
                     gender = profile.genderEnum,
-                    size = 58.dp
+                    size = 68.dp,
+                    photoUrl = photoUrl,
+                    onClick = if (photoUrl.isNotBlank()) {
+                        { showPhotoPreview = true }
+                    } else {
+                        { photoPickerLauncher.launch("image/*") }
+                    }
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = profile.name,
-                            style = MaterialTheme.typography.titleLarge
+                            text = name.ifBlank { profile.name },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White
                         )
                         if (profile.isVerified) {
                             VerifiedBadge()
                         }
                     }
-                    LastActiveStatusRow(lastActiveIso = profile.lastActiveAt)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "${profile.genderEnum.label} • $city • $age thn",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         PlanTierBadge(plan = profile.planEnum)
-                        Text(
-                            text = "${profile.genderEnum.label} • ${profile.city}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.18f)
+                        ) {
+                            LastActiveStatusRow(
+                                lastActiveIso = profile.lastActiveAt,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { photoPickerLauncher.launch("image/*") },
+                    enabled = !isProcessingPhoto && !isSaving,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = if (profile.genderEnum == Gender.AKHWAT) SakinahRose else SakinahTealDark
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    if (isProcessingPhoto) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (photoUrl.isBlank()) "Unggah Foto" else "Ganti Foto",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                if (photoUrl.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            photoUrl = ""
+                            onShowMessage("Foto dihapus dari draf. Ketuk 'Simpan Perubahan' untuk menerapkan.")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "Hapus foto",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Hapus", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             Button(
                 onClick = onOpenUpgrade,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White.copy(alpha = 0.22f),
+                    contentColor = Color.White
+                )
             ) {
                 Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Kelola Paket Keanggotaan & Pembayaran")
+            }
+        }
+
+        // Kontak Wali (Khusus Akhwat)
+        if (profile.genderEnum == Gender.AKHWAT) {
+            SakinahCard(
+                containerColor = SakinahTealSoft.copy(alpha = 0.5f),
+                borderColor = SakinahTeal.copy(alpha = 0.35f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = SakinahTeal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Kontak WA Wali untuk Nadzor (Khusus Akhwat)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SakinahTealDark
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Nomor WA Wali tidak ditampilkan di publik. Nomor hanya diberikan kepada calon Ikhwan yang saling cocok setelah melihat foto Anda dan mengajukan Hubungi Wali / Jadwal Nadzor.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SakinahTealDark
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = waliWhatsapp,
+                    onValueChange = { raw ->
+                        waliWhatsapp = raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
+                    },
+                    label = { Text("Nomor WhatsApp Wali") },
+                    placeholder = { Text("Contoh: 081234567890") },
+                    leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null, tint = SakinahTeal) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SakinahTeal,
+                        unfocusedBorderColor = SakinahTeal.copy(alpha = 0.4f),
+                        focusedContainerColor = SakinahSurface,
+                        unfocusedContainerColor = SakinahSurface,
+                        focusedLabelColor = SakinahTeal
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = waliName,
+                    onValueChange = { waliName = it.take(80) },
+                    label = { Text("Nama / Hubungan Wali (Opsional)") },
+                    placeholder = { Text("Contoh: Bapak H. Ahmad (Ayah)") },
+                    leadingIcon = { Icon(Icons.Rounded.SupervisorAccount, contentDescription = null, tint = SakinahTeal) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SakinahTeal,
+                        unfocusedBorderColor = SakinahTeal.copy(alpha = 0.4f),
+                        focusedContainerColor = SakinahSurface,
+                        unfocusedContainerColor = SakinahSurface,
+                        focusedLabelColor = SakinahTeal
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 

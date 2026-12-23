@@ -6,8 +6,9 @@
 
 ## Ringkasan Fitur
 
-1. **Autentikasi & Status Aktivitas Real-Time**
-   - Masuk & Daftar (Email, Kata Sandi, Nama Panggilan, Ikhwan/Akhwat, Usia 15–60, Kota Domisili) dengan tata letak ramah keyboard (`imePadding` + `BringIntoView`) agar kolom pengisian tidak pernah tertutup keyboard.
+1. **Autentikasi, Unggah Foto Profil & Kontak Wali (Khusus Akhwat)**
+   - Masuk & Daftar (Unggah Foto Profil untuk Ikhwan & Akhwat, Email, Kata Sandi, Nama Panggilan, Ikhwan/Akhwat, Usia 15–60, Kota Domisili) dengan tata letak modern dan ramah keyboard (`imePadding` + `BringIntoView`) agar kolom pengisian tidak pernah tertutup keyboard.
+   - **Khusus Perempuan (Akhwat)**: tersedia kolom **Nomor WhatsApp Wali** & **Nama/Hubungan Wali** pada pendaftaran maupun menu Profil Saya. Nomor WA Wali dijaga ketat kerahasiaannya di server (tidak pernah tampil di daftar publik/Jelajahi) dan hanya diberikan kepada calon Ikhwan yang **Saling Cocok** setelah ia melihat foto calon dan menekan **Hubungi Wali** atau **Tentukan Waktu Nadzor**.
    - Heartbeat otomatis ke RPC `touch_last_active()` saat aplikasi dibuka dan setiap 2 menit sekali.
    - Status *"Baru saja aktif"* / *"Aktif X menit lalu"* (titik hijau jika ≤ 15 menit) atau *"Terakhir dilihat X jam/hari lalu"* tepat di bawah nama peserta.
 
@@ -15,14 +16,16 @@
    - Strip kuota paket aktif di bagian atas (Suka Tanpa Batas + kuota obrolan aktif) beserta tombol **Upgrade Paket**.
    - Pencarian kata kunci menyeluruh (nama, kota, profesi, minat, serta seluruh isi 4 bagian biodata & tanya-jawab).
    - Filter dropdown **47 kota besar di Indonesia** (Ambon hingga Yogyakarta + Semua Kota), rentang usia **15–60 tahun** (auto-sinkron agar Usia Minimal tidak melebihi Usia Maksimal), serta urutan (*Aktivitas Terbaru*, *Paling Cocok*, *Terbaru Daftar*).
-   - Penyaringan lawan jenis otomatis, lencana **Terverifikasi**, persentase kecocokan, 4 bagian biodata terstruktur yang dapat dilipat/dibuka (diawali *Ciri Fisik & Karakter Diri*), tombol **Lewati**, **Kembali (Undo)**, **Suka (tanpa batas)**, serta moderasi **Laporkan** & **Blokir**.
+   - Penyaringan lawan jenis otomatis, tampilan foto profil (dapat diperbesar), lencana **Terverifikasi**, persentase kecocokan, 4 bagian biodata terstruktur yang dapat dilipat/dibuka (diawali *Ciri Fisik & Karakter Diri*), tombol **Lewati**, **Kembali (Undo)**, **Suka (tanpa batas)**, serta moderasi **Laporkan** & **Blokir**.
 
-3. **Tab Cocok, Tab Chat Real-Time, Moderasi Anti-Kontak & Catatan Pribadi**
+3. **Tab Cocok, Tab Chat Real-Time, Panel Foto & Nadzor Wali, Moderasi Anti-Kontak & Catatan Pribadi**
    - Tab **Cocok** memisahkan daftar **Saling Cocok** dan **Pilihan Disukai (Menunggu Balasan)**, lengkap dengan tombol **Buka Obrolan**, **Lihat Biodata Lengkap**, **Batal**, dan laci **Catatan Pribadi & Tahap Ta'aruf** (6 tahap: *Perkenalan, Tukar CV, Musyawarah Keluarga, Nadzor, Khitbah, Siap Akad* + catatan istikharah pribadi khusus pemilik).
    - Tab **Chat** khusus menampilkan daftar percakapan aktif, sisa kuota orang & pesan, status peringatan/blokir obrolan, serta akses cepat memulai obrolan pada pilihan yang sudah disukai.
+   - **Fitur Khusus Dekat Chat untuk Laki-Laki Pilihan (Saling Cocok)**: menampilkan panel modern **Foto Calon Pasangan** di sisi kiri (dapat diperbesar) berdampingan dengan tombol **Hubungi Wali** dan **Tentukan Waktu Nadzor** (*Hari, Tanggal, Bulan, Tahun, Jam* + catatan rencana tempat). Setelah Ikhwan meminta kontak wali atau menyimpan waktu nadzor, **Nomor WA Wali perempuan** otomatis tampil lengkap dengan tombol **Buka WA Wali** & **Salin Nomor**.
    - **Auto-Delete Nomor Telepon / WhatsApp (Angka maupun Huruf)**: pesan yang terdeteksi mengandung nomor HP/WA (angka, kata/huruf seperti *"kosong delapan satu..."*, campuran angka+huruf, kata tanpa spasi, huruf substitusi `o`/`l`, maupun tautan `wa.me`) otomatis dihapus sebelum terkirim. Sistem memberi **3 kali peringatan** (`1/3`, `2/3`, `3/3 Terakhir`); apabila masih diulangi pada kali ke-4, fitur obrolan diblokir otomatis dan peserta diminta **menghubungi Admin** untuk membuka blokiran.
 
 4. **Tab Profil Saya & CV Ta'aruf**
+   - Hero header modern dengan fitur **Unggah / Ganti / Hapus Foto Profil** untuk Ikhwan maupun Akhwat, serta kartu pengaturan **Kontak WA Wali** khusus Akhwat.
    - Formulir lengkap untuk mengisi/mengedit seluruh 4 bagian biodata dengan `imePadding` agar input tetap terlihat saat mengetik.
    - Pengaturan privasi: *"Sembunyikan nama lengkap sebelum saling cocok"* (tampil inisial saja hingga cocok) dan *"Tampilkan profil saya di daftar Jelajahi"*.
    - Daftar akun yang diblokir dengan tombol **Buka Blokir**.
@@ -37,7 +40,7 @@
    - Pembayaran melalui `payments/create` (cPanel) atau Edge Function `create-midtrans-payment` (Supabase) → Chrome Custom Tabs (Midtrans Snap QRIS/VA), verifikasi otomatis melalui webhook SHA-512, riwayat `payment_orders`, serta tombol **Cek Status Bayar**.
 
 6. **Akun & Panel Super Admin**
-   - Melihat **seluruh data peserta ta'aruf** (Ikhwan & Akhwat, aktif maupun nonaktif, nama lengkap asli, email, status moderasi chat, dan seluruh 4 bagian biodata + fitur salin CV).
+   - Melihat **seluruh data peserta ta'aruf** (Ikhwan & Akhwat, aktif maupun nonaktif, foto profil, kontak WA Wali Akhwat, nama lengkap asli, email, status moderasi chat, dan seluruh 4 bagian biodata + fitur salin CV).
    - Filter cepat berdasarkan pencarian kata kunci, jenis kelamin, 47 kota, 5 paket keanggotaan, verifikasi, dan status **Chat Diblokir**.
    - Mengelola status peserta secara aman di server (`Terverifikasi`, 5 pilihan paket, status aktif di Jelajahi, serta tombol **Buka Blokir Obrolan & Reset Peringatan**).
    - Memantau & menindaklanjuti **Laporan Moderasi** serta **Riwayat Pembayaran** lintas peserta (sementara catatan istikharah pribadi `private_notes` tetap terjaga rahasia khusus pemiliknya).
@@ -50,11 +53,12 @@ Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui P
 
 - **Endpoint API Aktif:** `https://tokobukusahabatnabi.web-id.id/sakinah-api`
 - **Health Check:** `https://tokobukusahabatnabi.web-id.id/sakinah-api/health`
-- **Database MariaDB cPanel:** `cph3vtb8882_sakinah` (9 tabel: `users`, `sessions`, `profiles`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`)
+- **Database MariaDB cPanel:** `cph3vtb8882_sakinah` (10 tabel: `users`, `sessions`, `profiles`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`, `nadzor_requests`)
 - **Kode Backend di Repo:**
   - Skema SQL MariaDB/MySQL lengkap: [`cpanel-backend/schema-mysql.sql`](cpanel-backend/schema-mysql.sql)
   - Migrasi Super Admin: [`cpanel-backend/super-admin-migration-mysql.sql`](cpanel-backend/super-admin-migration-mysql.sql)
   - Migrasi 5 Paket & Moderasi Obrolan: [`cpanel-backend/chat-tiers-moderation-migration-mysql.sql`](cpanel-backend/chat-tiers-moderation-migration-mysql.sql)
+  - Migrasi Foto Profil, WA Wali & Jadwal Nadzor: [`cpanel-backend/photo-wali-nadzor-migration-mysql.sql`](cpanel-backend/photo-wali-nadzor-migration-mysql.sql)
   - REST API PHP 8.1: [`cpanel-backend/public/index.php`](cpanel-backend/public/index.php) & [`cpanel-backend/public/.htaccess`](cpanel-backend/public/.htaccess)
   - Contoh konfigurasi privat server: [`cpanel-backend/config.example.php`](cpanel-backend/config.example.php)
 - **Konfigurasi Privat di Server cPanel:** `/home/cph3vtb8882/sakinah_config.php` (`chmod 600`, berada di luar `public_html`).
@@ -63,9 +67,9 @@ Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui P
     https://tokobukusahabatnabi.web-id.id/sakinah-api/payments/midtrans-webhook
     ```
 
-### Pembaruan Server cPanel (Super Admin, 5 Paket & Moderasi Obrolan)
+### Pembaruan Server cPanel (Super Admin, 5 Paket, Moderasi, Foto, Wali & Nadzor)
 1. Unggah berkas [`cpanel-backend/public/index.php`](cpanel-backend/public/index.php) terbaru ke folder `sakinah-api` di hosting cPanel Anda.
-2. Jalankan migrasi [`cpanel-backend/super-admin-migration-mysql.sql`](cpanel-backend/super-admin-migration-mysql.sql) (jika belum) dan [`cpanel-backend/chat-tiers-moderation-migration-mysql.sql`](cpanel-backend/chat-tiers-moderation-migration-mysql.sql) melalui **phpMyAdmin** pada database `cph3vtb8882_sakinah`.
+2. Jalankan migrasi [`cpanel-backend/super-admin-migration-mysql.sql`](cpanel-backend/super-admin-migration-mysql.sql), [`cpanel-backend/chat-tiers-moderation-migration-mysql.sql`](cpanel-backend/chat-tiers-moderation-migration-mysql.sql), dan [`cpanel-backend/photo-wali-nadzor-migration-mysql.sql`](cpanel-backend/photo-wali-nadzor-migration-mysql.sql) melalui **phpMyAdmin** pada database `cph3vtb8882_sakinah`.
 3. Daftarkan akun admin melalui layar **Daftar Baru** di aplikasi Sakinah (misalnya `admin@sakinah.id`), lalu jalankan perintah SQL berikut di **phpMyAdmin**:
    ```sql
    UPDATE profiles p
@@ -73,7 +77,7 @@ Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui P
    SET p.role = 'super_admin', p.is_verified = 1, p.is_active = 0
    WHERE u.email = 'admin@sakinah.id';
    ```
-4. Masuk kembali dengan akun tersebut di aplikasi Sakinah — aplikasi akan otomatis menampilkan **Panel Super Admin** berisi seluruh data peserta ta'aruf, biodata 4 bagian lengkap, kontrol buka blokir obrolan, laporan moderasi, dan riwayat pembayaran.
+4. Masuk kembali dengan akun tersebut di aplikasi Sakinah — aplikasi akan otomatis menampilkan **Panel Super Admin** berisi seluruh data peserta ta'aruf, biodata 4 bagian lengkap, foto & WA Wali, kontrol buka blokir obrolan, laporan moderasi, dan riwayat pembayaran.
 
 ### Override URL di Proyek Android (`local.properties`)
 Secara bawaan `app/build.gradle.kts` otomatis mengarah ke `https://tokobukusahabatnabi.web-id.id/sakinah-api`. Jika ingin mengganti URL backend atau mencoba Mode Demo Lokal, salin [`local.properties.example`](local.properties.example) menjadi `local.properties`:
@@ -91,8 +95,8 @@ CPANEL_API_URL=https://tokobukusahabatnabi.web-id.id/sakinah-api
 ### 1. Menyiapkan Database Supabase
 1. Buat proyek baru di [Supabase Dashboard](https://supabase.com/dashboard).
 2. Buka menu **SQL Editor**, salin seluruh isi berkas [`supabase/sakinah-schema.sql`](supabase/sakinah-schema.sql), lalu klik **Run**.
-   *(Jika database sudah ada sebelumnya, jalankan terlebih dahulu [`supabase/sakinah-super-admin-migration.sql`](supabase/sakinah-super-admin-migration.sql) dan [`supabase/sakinah-chat-tiers-migration.sql`](supabase/sakinah-chat-tiers-migration.sql), lalu jalankan ulang fungsi/trigger/RLS pada `sakinah-schema.sql`.)*
-3. Skrip tersebut otomatis membuat 7 tabel (`profiles` dengan kolom `role` dan moderasi chat, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`), mengaktifkan **RLS**, membuat trigger keamanan server (proteksi kolom sensitif, 5 paket kuota obrolan, pemblokiran), RPC `touch_last_active()`, `record_chat_contact_violation()`, `get_my_blocked_users()`, serta RPC khusus Super Admin (`admin_get_participant_emails`, `admin_update_participant`, `admin_resolve_report`), dan mengaktifkan **Supabase Realtime** untuk tabel `messages`.
+   *(Jika database sudah ada sebelumnya, jalankan [`supabase/sakinah-super-admin-migration.sql`](supabase/sakinah-super-admin-migration.sql), [`supabase/sakinah-chat-tiers-migration.sql`](supabase/sakinah-chat-tiers-migration.sql), dan [`supabase/sakinah-photo-wali-nadzor-migration.sql`](supabase/sakinah-photo-wali-nadzor-migration.sql).)*
+3. Skrip tersebut otomatis membuat 9 tabel (`profiles`, `profile_wali_contacts`, `nadzor_requests`, `likes`, `messages`, `private_notes`, `blocks`, `reports`, `payment_orders`), mengaktifkan **RLS**, membuat trigger keamanan server (proteksi kolom sensitif, 5 paket kuota obrolan, pemblokiran), RPC `touch_last_active()`, `record_chat_contact_violation()`, `upsert_my_wali_contact()`, `get_nadzor_info()`, `save_nadzor_and_reveal_wali()`, `get_my_blocked_users()`, serta RPC khusus Super Admin (`admin_get_participant_emails`, `admin_update_participant`, `admin_resolve_report`), dan mengaktifkan **Supabase Realtime** untuk tabel `messages`.
 
 ### 1b. Menjadikan Akun sebagai Super Admin (Supabase)
 1. Daftarkan akun admin terlebih dahulu melalui layar **Daftar Baru** di aplikasi Sakinah (misalnya `admin@sakinah.id`).

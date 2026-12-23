@@ -156,7 +156,40 @@ function encodeStringListInput(mixed $input): string {
     return json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]';
 }
 
-function formatProfileRow(array $row): array {
+function sanitizePhotoInput(mixed $raw): string {
+    if (!is_string($raw)) {
+        return '';
+    }
+    $val = trim($raw);
+    if ($val === '') {
+        return '';
+    }
+    if (strlen($val) > 600000) {
+        respondError('Ukuran foto terlalu besar. Mohon pilih foto lain yang lebih ringan.', 400);
+    }
+    if (preg_match('/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+\/=]+$/', $val)) {
+        return $val;
+    }
+    if (preg_match('/^https?:\/\/\S+$/i', $val) && strlen($val) <= 1024) {
+        return $val;
+    }
+    respondError('Format foto profil tidak didukung.', 400);
+}
+
+function sanitizeWhatsappNumber(mixed $raw): string {
+    if (!is_scalar($raw)) {
+        return '';
+    }
+    $cleaned = preg_replace('/[^0-9+]/', '', trim((string) $raw)) ?? '';
+    if ($cleaned === '') {
+        return '';
+    }
+    return substr($cleaned, 0, 24);
+}
+
+function formatProfileRow(array $row, bool $includeWaliSecret = false): array {
+    $rawWaliWa = trim((string) ($row['wali_whatsapp'] ?? ''));
+    $rawWaliName = trim((string) ($row['wali_name'] ?? ''));
     return [
         'id'                         => (string) $row['id'],
         'name'                       => (string) $row['name'],
@@ -180,6 +213,10 @@ function formatProfileRow(array $row): array {
         'chat_warning_count'         => (int) ($row['chat_warning_count'] ?? 0),
         'is_chat_blocked'            => ((int) ($row['is_chat_blocked'] ?? 0)) === 1,
         'chat_blocked_reason'        => (string) ($row['chat_blocked_reason'] ?? ''),
+        'photo_url'                  => (string) ($row['photo_url'] ?? ''),
+        'has_wali_contact'           => $rawWaliWa !== '',
+        'wali_name'                  => $includeWaliSecret ? $rawWaliName : '',
+        'wali_whatsapp'              => $includeWaliSecret ? $rawWaliWa : '',
         'created_at'                 => toIsoUtc($row['created_at'] ?? null),
     ];
 }
@@ -329,11 +366,11 @@ function requireAuthUser(PDO $pdo): array {
     return $row;
 }
 
-function fetchProfileById(PDO $pdo, string $userId): ?array {
+function fetchProfileById(PDO $pdo, string $userId, bool $includeWaliSecret = false): ?array {
     $stmt = $pdo->prepare('SELECT * FROM profiles WHERE id = ? LIMIT 1');
     $stmt->execute([$userId]);
     $row = $stmt->fetch();
-    return $row ? formatProfileRow($row) : null;
+    return $row ? formatProfileRow($row, $includeWaliSecret) : null;
 }
 
 function requireSuperAdmin(PDO $pdo, string $userId): array {
@@ -578,6 +615,9 @@ try {
         $gender = strtolower(trim((string) ($body['gender'] ?? '')));
         $age = (int) ($body['age'] ?? 0);
         $city = trim((string) ($body['city'] ?? ''));
+        $photoUrl = sanitizePhotoInput($body['photo_url'] ?? '');
+        $waliName = $gender === 'akhwat' ? mb_substr(trim((string) ($body['wali_name'] ?? '')), 0, 100) : '';
+        $waliWhatsapp = $gender === 'akhwat' ? sanitizeWhatsappNumber($body['wali_whatsapp'] ?? '') : '';
 
         if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             respondError('Mohon masukkan alamat email yang valid.', 400);
@@ -596,6 +636,9 @@ try {
         }
         if (mb_strlen($city) < 2) {
             respondError('Mohon pilih kota domisili.', 400);
+        }
+        if ($gender === 'akhwat' && $waliWhatsapp !== '' && strlen(preg_replace('/\D/', '', $waliWhatsapp) ?? '') < 9) {
+            respondError('Mohon masukkan nomor WhatsApp wali yang valid (minimal 9 digit).', 400);
         }
 
         $existsStmt = $pdo->prepare('SELECT 1 FROM users WHERE email = ? LIMIT 1');
@@ -620,15 +663,17 @@ try {
                     id, name, gender, age, city, job, bio,
                     interests, ciri_karakter, quran_detail, biodata, qa_agama, qa_nikah,
                     last_active_at, is_verified, is_active, hide_full_name_until_match, plan_tier,
+                    photo_url, wali_name, wali_whatsapp,
                     created_at, updated_at
                  ) VALUES (
                     ?, ?, ?, ?, ?, "", "",
                     "[]", "{}", "{}", "{}", "{}", "{}",
                     UTC_TIMESTAMP(), 0, 1, 0, "free",
+                    ?, ?, ?,
                     UTC_TIMESTAMP(), UTC_TIMESTAMP()
                  )'
             );
-            $pStmt->execute([$userId, $name, $gender, $age, $city]);
+            $pStmt->execute([$userId, $name, $gender, $age, $city, $photoUrl, $waliName, $waliWhatsapp]);
 
             $token = createSession($pdo, $userId, (int) ($config['session_ttl_days'] ?? 90));
             $pdo->commit();
@@ -639,7 +684,7 @@ try {
             throw $e;
         }
 
-        $profile = fetchProfileById($pdo, $userId);
+        $profile = fetchProfileById($pdo, $userId, true);
         respond(['token' => $token, 'profile' => $profile], 201);
     }
 
@@ -663,7 +708,7 @@ try {
 
         $pdo->prepare('UPDATE profiles SET last_active_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$user['id']]);
         $token = createSession($pdo, (string) $user['id'], (int) ($config['session_ttl_days'] ?? 90));
-        $profile = fetchProfileById($pdo, (string) $user['id']);
+        $profile = fetchProfileById($pdo, (string) $user['id'], true);
 
         if (!$profile) {
             respondError('Profil peserta belum ditemukan di database.', 404);
@@ -762,7 +807,7 @@ try {
 
     // ---- ME: GET PROFILE ----
     if ($route === 'me' && $method === 'GET') {
-        $profile = fetchProfileById($pdo, $meId);
+        $profile = fetchProfileById($pdo, $meId, true);
         if (!$profile) {
             respondError('Profil pengguna tidak ditemukan.', 404);
         }
@@ -777,6 +822,11 @@ try {
 
     // ---- ME: UPDATE PROFILE (plan_tier & is_verified dilindungi ketat) ----
     if ($route === 'me/profile' && $method === 'POST') {
+        $existingProfile = fetchProfileById($pdo, $meId, true);
+        if (!$existingProfile) {
+            respondError('Profil pengguna tidak ditemukan.', 404);
+        }
+
         $body = readJsonBody();
         $name = trim((string) ($body['name'] ?? ''));
         $age = (int) ($body['age'] ?? 0);
@@ -786,6 +836,22 @@ try {
         $isActive = !empty($body['is_active']) ? 1 : 0;
         $hideName = !empty($body['hide_full_name_until_match']) ? 1 : 0;
 
+        $photoUrl = array_key_exists('photo_url', $body)
+            ? sanitizePhotoInput($body['photo_url'])
+            : (string) ($existingProfile['photo_url'] ?? '');
+
+        $isAkhwat = ($existingProfile['gender'] ?? '') === 'akhwat';
+        $waliName = $isAkhwat
+            ? (array_key_exists('wali_name', $body)
+                ? mb_substr(trim((string) $body['wali_name']), 0, 100)
+                : (string) ($existingProfile['wali_name'] ?? ''))
+            : '';
+        $waliWhatsapp = $isAkhwat
+            ? (array_key_exists('wali_whatsapp', $body)
+                ? sanitizeWhatsappNumber($body['wali_whatsapp'])
+                : (string) ($existingProfile['wali_whatsapp'] ?? ''))
+            : '';
+
         if (mb_strlen($name) < 2 || mb_strlen($name) > 80) {
             respondError('Nama panggilan harus terdiri dari 2 hingga 80 karakter.', 400);
         }
@@ -794,6 +860,9 @@ try {
         }
         if (mb_strlen($city) < 2) {
             respondError('Kota domisili tidak valid.', 400);
+        }
+        if ($isAkhwat && $waliWhatsapp !== '' && strlen(preg_replace('/\D/', '', $waliWhatsapp) ?? '') < 9) {
+            respondError('Mohon masukkan nomor WhatsApp wali yang valid (minimal 9 digit).', 400);
         }
 
         $interestsJson = encodeStringListInput($body['interests'] ?? []);
@@ -823,6 +892,7 @@ try {
                  interests = ?, ciri_karakter = ?, quran_detail = ?,
                  biodata = ?, qa_agama = ?, qa_nikah = ?,
                  is_active = ?, hide_full_name_until_match = ?,
+                 photo_url = ?, wali_name = ?, wali_whatsapp = ?,
                  updated_at = UTC_TIMESTAMP()
              WHERE id = ?'
         );
@@ -831,10 +901,11 @@ try {
             $interestsJson, $ciriJson, $quranJson,
             $biodataJson, $qaAgamaJson, $qaNikahJson,
             $isActive, $hideName,
+            $photoUrl, $waliName, $waliWhatsapp,
             $meId,
         ]);
 
-        $updated = fetchProfileById($pdo, $meId);
+        $updated = fetchProfileById($pdo, $meId, true);
         respond($updated);
     }
 
@@ -1260,6 +1331,168 @@ try {
         respond(formatMessageRow($row), 201);
     }
 
+    // ---- NADZOR & KONTAK WALI (KHUSUS PASANGAN SALING COCOK) ----
+    if ($route === 'nadzor' && $method === 'GET') {
+        $partnerId = trim((string) ($_GET['partner_id'] ?? ''));
+        if ($partnerId === '' || $partnerId === $meId) {
+            respondError('Parameter partner_id tidak valid.', 400);
+        }
+        if (!isMutualMatch($pdo, $meId, $partnerId)) {
+            respond([
+                'partner_id'       => $partnerId,
+                'wali_requested'   => false,
+                'has_wali_contact' => false,
+                'wali_name'        => '',
+                'wali_whatsapp'    => '',
+                'nadzor_day'       => '',
+                'nadzor_date'      => 0,
+                'nadzor_month'     => '',
+                'nadzor_year'      => 2026,
+                'nadzor_time'      => '',
+                'notes'            => '',
+                'updated_at'       => '',
+            ]);
+        }
+
+        $meStmt = $pdo->prepare('SELECT id, gender, wali_name, wali_whatsapp FROM profiles WHERE id = ? LIMIT 1');
+        $meStmt->execute([$meId]);
+        $meRow = $meStmt->fetch();
+
+        $pStmt = $pdo->prepare('SELECT id, gender, wali_name, wali_whatsapp FROM profiles WHERE id = ? LIMIT 1');
+        $pStmt->execute([$partnerId]);
+        $partnerRow = $pStmt->fetch();
+
+        if (!$meRow || !$partnerRow) {
+            respondError('Profil pasangan tidak ditemukan.', 404);
+        }
+
+        $ikhwanId = $meRow['gender'] === 'ikhwan' ? $meId : $partnerId;
+        $akhwatRow = $meRow['gender'] === 'akhwat' ? $meRow : $partnerRow;
+        $akhwatId = (string) $akhwatRow['id'];
+
+        $nStmt = $pdo->prepare('SELECT * FROM nadzor_requests WHERE ikhwan_id = ? AND akhwat_id = ? LIMIT 1');
+        $nStmt->execute([$ikhwanId, $akhwatId]);
+        $nRow = $nStmt->fetch();
+
+        $waliRequested = $nRow ? (((int) $nRow['wali_requested']) === 1) : false;
+        $akhwatWaliWa = trim((string) ($akhwatRow['wali_whatsapp'] ?? ''));
+        $akhwatWaliName = trim((string) ($akhwatRow['wali_name'] ?? ''));
+        $canRevealWali = $waliRequested || ($meId === $akhwatId);
+
+        respond([
+            'partner_id'       => $partnerId,
+            'wali_requested'   => $waliRequested,
+            'has_wali_contact' => $akhwatWaliWa !== '',
+            'wali_name'        => $canRevealWali ? $akhwatWaliName : '',
+            'wali_whatsapp'    => $canRevealWali ? $akhwatWaliWa : '',
+            'nadzor_day'       => $nRow ? (string) $nRow['nadzor_day'] : '',
+            'nadzor_date'      => $nRow ? (int) $nRow['nadzor_date'] : 0,
+            'nadzor_month'     => $nRow ? (string) $nRow['nadzor_month'] : '',
+            'nadzor_year'      => $nRow ? (int) $nRow['nadzor_year'] : 2026,
+            'nadzor_time'      => $nRow ? (string) $nRow['nadzor_time'] : '',
+            'notes'            => $nRow ? (string) ($nRow['notes'] ?? '') : '',
+            'updated_at'       => $nRow ? toIsoUtc($nRow['updated_at'] ?? null) : '',
+        ]);
+    }
+
+    if ($route === 'nadzor/save' && $method === 'POST') {
+        $body = readJsonBody();
+        $partnerId = trim((string) ($body['partner_id'] ?? ''));
+        $nadzorDay = mb_substr(trim((string) ($body['nadzor_day'] ?? '')), 0, 20);
+        $nadzorDate = (int) ($body['nadzor_date'] ?? 0);
+        $nadzorMonth = mb_substr(trim((string) ($body['nadzor_month'] ?? '')), 0, 20);
+        $nadzorYear = (int) ($body['nadzor_year'] ?? 2026);
+        $nadzorTime = mb_substr(trim((string) ($body['nadzor_time'] ?? '')), 0, 20);
+        $notes = mb_substr(trim((string) ($body['notes'] ?? '')), 0, 1000);
+
+        if ($partnerId === '' || $partnerId === $meId) {
+            respondError('Target pasangan tidak valid.', 400);
+        }
+        if (!isMutualMatch($pdo, $meId, $partnerId)) {
+            respondError('Fitur hubungi wali & jadwal nadzor hanya terbuka untuk pasangan yang saling cocok.', 403);
+        }
+
+        $meStmt = $pdo->prepare('SELECT id, gender FROM profiles WHERE id = ? LIMIT 1');
+        $meStmt->execute([$meId]);
+        $meRow = $meStmt->fetch();
+
+        $pStmt = $pdo->prepare('SELECT id, gender, wali_name, wali_whatsapp FROM profiles WHERE id = ? LIMIT 1');
+        $pStmt->execute([$partnerId]);
+        $partnerRow = $pStmt->fetch();
+
+        if (!$meRow || !$partnerRow) {
+            respondError('Profil pasangan tidak ditemukan.', 404);
+        }
+        if (($meRow['gender'] ?? '') !== 'ikhwan' || ($partnerRow['gender'] ?? '') !== 'akhwat') {
+            respondError('Permintaan nomor wali & jadwal nadzor diajukan oleh pihak Ikhwan kepada wali Akhwat.', 403);
+        }
+
+        if ($nadzorDate < 0 || $nadzorDate > 31) {
+            $nadzorDate = 0;
+        }
+        if ($nadzorYear < 2025 || $nadzorYear > 2035) {
+            $nadzorYear = 2026;
+        }
+
+        // Jika Ikhwan hanya menekan "Hubungi Wali" tanpa mengganti jadwal yang sudah ada, pertahankan jadwal lama
+        $existingStmt = $pdo->prepare('SELECT * FROM nadzor_requests WHERE ikhwan_id = ? AND akhwat_id = ? LIMIT 1');
+        $existingStmt->execute([$meId, $partnerId]);
+        $existing = $existingStmt->fetch();
+
+        $finalDay = $nadzorDay !== '' ? $nadzorDay : ($existing ? (string) $existing['nadzor_day'] : '');
+        $finalDate = $nadzorDate > 0 ? $nadzorDate : ($existing ? (int) $existing['nadzor_date'] : 0);
+        $finalMonth = $nadzorMonth !== '' ? $nadzorMonth : ($existing ? (string) $existing['nadzor_month'] : '');
+        $finalYear = $nadzorDate > 0 ? $nadzorYear : ($existing ? (int) $existing['nadzor_year'] : $nadzorYear);
+        $finalTime = $nadzorTime !== '' ? $nadzorTime : ($existing ? (string) $existing['nadzor_time'] : '');
+        $finalNotes = $notes !== '' ? $notes : ($existing ? (string) ($existing['notes'] ?? '') : '');
+
+        $stmt = $pdo->prepare(
+            'INSERT INTO nadzor_requests (
+                id, ikhwan_id, akhwat_id, wali_requested,
+                nadzor_day, nadzor_date, nadzor_month, nadzor_year, nadzor_time, notes,
+                created_at, updated_at
+             ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+             ON DUPLICATE KEY UPDATE
+                wali_requested = 1,
+                nadzor_day = VALUES(nadzor_day),
+                nadzor_date = VALUES(nadzor_date),
+                nadzor_month = VALUES(nadzor_month),
+                nadzor_year = VALUES(nadzor_year),
+                nadzor_time = VALUES(nadzor_time),
+                notes = VALUES(notes),
+                updated_at = UTC_TIMESTAMP()'
+        );
+        $stmt->execute([
+            generateUuidV4(),
+            $meId,
+            $partnerId,
+            $finalDay,
+            $finalDate,
+            $finalMonth,
+            $finalYear,
+            $finalTime,
+            $finalNotes,
+        ]);
+
+        $akhwatWaliWa = trim((string) ($partnerRow['wali_whatsapp'] ?? ''));
+        $akhwatWaliName = trim((string) ($partnerRow['wali_name'] ?? ''));
+
+        respond([
+            'partner_id'       => $partnerId,
+            'wali_requested'   => true,
+            'has_wali_contact' => $akhwatWaliWa !== '',
+            'wali_name'        => $akhwatWaliName,
+            'wali_whatsapp'    => $akhwatWaliWa,
+            'nadzor_day'       => $finalDay,
+            'nadzor_date'      => $finalDate,
+            'nadzor_month'     => $finalMonth,
+            'nadzor_year'      => $finalYear,
+            'nadzor_time'      => $finalTime,
+            'notes'            => $finalNotes,
+            'updated_at'       => gmdate('Y-m-d\TH:i:s\Z'),
+        ]);
+    }
+
     // ---- BLOCKS: LIST ----
     if ($route === 'blocks' && $method === 'GET') {
         $stmt = $pdo->prepare(
@@ -1492,7 +1725,7 @@ try {
             }
         }
 
-        $updatedProfile = fetchProfileById($pdo, $meId);
+        $updatedProfile = fetchProfileById($pdo, $meId, true);
         respond(['profile' => $updatedProfile]);
     }
 
@@ -1515,7 +1748,7 @@ try {
         $nameMap = [];
         foreach ($pRows as $row) {
             $pid = (string) $row['id'];
-            $participants[] = formatProfileRow($row);
+            $participants[] = formatProfileRow($row, true);
             $email = (string) ($row['user_email'] ?? '');
             $emailMap[$pid] = $email;
             $nameMap[$pid] = (string) $row['name'];
@@ -1619,7 +1852,7 @@ try {
             $upd->execute([$isVerified, $planTier, $isActive, $targetUserId]);
         }
 
-        $updated = fetchProfileById($pdo, $targetUserId);
+        $updated = fetchProfileById($pdo, $targetUserId, true);
         if (!$updated || ($updated['role'] ?? 'user') !== 'user') {
             respondError('Data peserta tidak ditemukan.', 404);
         }

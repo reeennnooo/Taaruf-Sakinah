@@ -59,12 +59,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import id.sakinah.taaruf.data.model.MessageRecord
+import id.sakinah.taaruf.data.model.NadzorInfo
+import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
+import id.sakinah.taaruf.ui.components.ChatMutualNadzorPanel
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
+import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
+import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.DangerRedSoft
 import id.sakinah.taaruf.ui.theme.SakinahBackground
@@ -88,18 +94,25 @@ fun ChatScreen(
     isMutualMatch: Boolean,
     usedChatPartnersCount: Int,
     messages: List<MessageRecord>,
+    nadzorInfo: NadzorInfo?,
+    isNadzorLoading: Boolean,
+    isSavingNadzor: Boolean,
     isLoading: Boolean,
     isSending: Boolean,
     onBack: () -> Unit,
     onSendMessage: (String) -> Unit,
+    onRequestWaliContact: () -> Unit,
+    onSaveNadzorSchedule: (NadzorScheduleInput) -> Unit,
     onViewBiodata: () -> Unit,
     onReport: () -> Unit,
     onBlock: () -> Unit,
     onOpenUpgrade: () -> Unit,
-    onContactAdmin: () -> Unit
+    onContactAdmin: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     var draft by rememberSaveable(partner.id) { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
+    var showHeaderPhotoPreview by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val sentByMeCount = remember(messages, me.id) {
@@ -118,6 +131,14 @@ fun ChatScreen(
         }
     }
 
+    if (showHeaderPhotoPreview && partner.hasPhoto) {
+        PhotoPreviewDialog(
+            photoUrl = partner.photoUrl,
+            name = partner.displayName(isMutualMatch = isMutualMatch),
+            onDismiss = { showHeaderPhotoPreview = false }
+        )
+    }
+
     Scaffold(
         containerColor = SakinahBackground,
         topBar = {
@@ -132,13 +153,28 @@ fun ChatScreen(
                     }
                 },
                 title = {
-                    Column {
-                        Text(
-                            text = partner.displayName(isMutualMatch = isMutualMatch),
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ProfileAvatarCircle(
+                            initials = partner.avatarInitials(isMutualMatch = isMutualMatch),
+                            gender = partner.genderEnum,
+                            size = 38.dp,
+                            photoUrl = partner.photoUrl,
+                            onClick = if (partner.hasPhoto) {
+                                { showHeaderPhotoPreview = true }
+                            } else null
                         )
-                        LastActiveStatusRow(lastActiveIso = partner.lastActiveAt)
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = partner.displayName(isMutualMatch = isMutualMatch),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            LastActiveStatusRow(lastActiveIso = partner.lastActiveAt)
+                        }
                     }
                 },
                 actions = {
@@ -209,7 +245,7 @@ fun ChatScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -245,7 +281,7 @@ fun ChatScreen(
                 color = if (me.chatWarningCount in 1..SakinahConstants.MAX_CHAT_WARNINGS && !isBlockedByModeration) {
                     WarningAmberSoft.copy(alpha = 0.75f)
                 } else {
-                    SakinahRoseSoft.copy(alpha = 0.6f)
+                    SakinahRoseSoft.copy(alpha = 0.65f)
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -266,7 +302,7 @@ fun ChatScreen(
                         text = if (me.chatWarningCount in 1..SakinahConstants.MAX_CHAT_WARNINGS && !isBlockedByModeration) {
                             "Peringatan ${me.chatWarningCount}/${SakinahConstants.MAX_CHAT_WARNINGS}: Dilarang mengirim nomor HP/WA (angka maupun huruf). Pesan otomatis terhapus & pelanggaran berikutnya memblokir obrolan."
                         } else {
-                            "Jaga adab ta'aruf. Dilarang mengirim nomor telepon/WA (angka maupun huruf); pesan otomatis dihapus (3x peringatan -> blokir obrolan)."
+                            "Jaga adab ta'aruf. Dilarang mengirim nomor HP/WA di chat (3x peringatan -> blokir). Gunakan panel Hubungi Wali / Nadzor resmi untuk kontak wali."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (me.chatWarningCount in 1..SakinahConstants.MAX_CHAT_WARNINGS && !isBlockedByModeration) {
@@ -276,6 +312,20 @@ fun ChatScreen(
                         }
                     )
                 }
+            }
+
+            // Panel Khusus Pasangan Saling Cocok: Foto Calon + Hubungi Wali + Tentukan Waktu Nadzor + Nomor WA Wali
+            if (isMutualMatch) {
+                ChatMutualNadzorPanel(
+                    me = me,
+                    partner = partner,
+                    nadzorInfo = nadzorInfo,
+                    isLoading = isNadzorLoading,
+                    isSaving = isSavingNadzor,
+                    onRequestWaliContact = onRequestWaliContact,
+                    onSaveNadzorSchedule = onSaveNadzorSchedule,
+                    onShowMessage = onShowMessage
+                )
             }
 
             // Daftar Pesan Real-Time
@@ -471,13 +521,14 @@ private fun MessageBubble(
     ) {
         Surface(
             shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isMine) 16.dp else 4.dp,
-                bottomEnd = if (isMine) 4.dp else 16.dp
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isMine) 18.dp else 4.dp,
+                bottomEnd = if (isMine) 4.dp else 18.dp
             ),
             color = if (isMine) SakinahRose else SakinahSurface,
             border = if (isMine) null else BorderStroke(1.dp, SakinahRoseBorder),
+            shadowElevation = if (isMine) 2.dp else 1.dp,
             modifier = Modifier.widthIn(max = 290.dp)
         ) {
             Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
@@ -490,7 +541,7 @@ private fun MessageBubble(
                 Text(
                     text = ActivityStatusFormatter.formatShortTime(message.createdAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isMine) Color.White.copy(alpha = 0.8f) else SakinahTextMuted,
+                    color = if (isMine) Color.White.copy(alpha = 0.82f) else SakinahTextMuted,
                     modifier = Modifier.align(Alignment.End)
                 )
             }

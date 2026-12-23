@@ -26,14 +26,14 @@ fun readConfigProperty(name: String, defaultValue: String = ""): String {
 val resolvedVersionCode: Int = (
     providers.gradleProperty("APP_VERSION_CODE").orNull
         ?: System.getenv("APP_VERSION_CODE")
-        ?: "2"
-    ).trim().toIntOrNull()?.coerceAtLeast(1) ?: 2
+        ?: "3"
+    ).trim().toIntOrNull()?.coerceAtLeast(1) ?: 3
 
 val resolvedVersionName: String = (
     providers.gradleProperty("APP_VERSION_NAME").orNull
         ?: System.getenv("APP_VERSION_NAME")
-        ?: "1.1.0"
-    ).trim().ifEmpty { "1.1.0" }
+        ?: "1.2.0"
+    ).trim().ifEmpty { "1.2.0" }
 
 val customKeystorePath = readConfigProperty("SIGNING_KEYSTORE_PATH")
 val customStorePassword = readConfigProperty("SIGNING_STORE_PASSWORD")

@@ -15,6 +15,8 @@ import id.sakinah.taaruf.data.model.LikeRecord
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
+import id.sakinah.taaruf.data.model.NadzorInfo
+import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -55,6 +57,7 @@ class DemoSakinahRepository : SakinahRepository {
     private val blocks = mutableMapOf<String, MutableList<Pair<String, String>>>() // blockerId -> list(blockedId, blockedAt)
     private val reports = mutableListOf<ReportRecord>()
     private val paymentOrders = mutableMapOf<String, MutableList<PaymentOrder>>()
+    private val nadzorRequests = mutableMapOf<Pair<String, String>, NadzorInfo>()
     private val messageStream = MutableSharedFlow<MessageRecord>(extraBufferCapacity = 64)
 
     init {
@@ -674,7 +677,42 @@ class DemoSakinahRepository : SakinahRepository {
             createdAt = nowIso(offsetDaysAgo = 30)
         )
 
-        demoProfiles.forEach { profiles[it.id] = it }
+        demoProfiles.forEach { profile ->
+            val seeded = when (profile.id) {
+                akhwatMeId -> profile.copy(
+                    hasWaliContact = true,
+                    waliName = "Bapak H. Hendra Wijaya (Ayah)",
+                    waliWhatsapp = "081234567801"
+                )
+                akhwatMatchId -> profile.copy(
+                    hasWaliContact = true,
+                    waliName = "Bapak Drs. Ahmad Fauzi (Ayah)",
+                    waliWhatsapp = "081234567802"
+                )
+                akhwatExplore1 -> profile.copy(
+                    hasWaliContact = true,
+                    waliName = "Bapak H. Mahmud (Ayah)",
+                    waliWhatsapp = "081234567803"
+                )
+                akhwatExplore2 -> profile.copy(
+                    hasWaliContact = true,
+                    waliName = "Ustadz Rahmat (Kakak Kandung)",
+                    waliWhatsapp = "081234567804"
+                )
+                akhwatExplore3 -> profile.copy(
+                    hasWaliContact = true,
+                    waliName = "Bapak H. Sulaiman (Ayah)",
+                    waliWhatsapp = "081234567805"
+                )
+                akhwatExplore4 -> profile.copy(
+                    hasWaliContact = true,
+                    waliName = "Bapak Abdul Karim (Ayah)",
+                    waliWhatsapp = "081234567806"
+                )
+                else -> profile
+            }
+            profiles[seeded.id] = seeded
+        }
 
         credentials["ikhwan@sakinah.id"] = "sakinah123" to ikhwanMeId
         credentials["akhwat@sakinah.id"] = "sakinah123" to akhwatMeId
@@ -808,6 +846,11 @@ class DemoSakinahRepository : SakinahRepository {
         return liked || receivedFromPartner
     }
 
+    private fun Profile.publicView(): Profile = copy(
+        waliName = "",
+        waliWhatsapp = ""
+    )
+
     override suspend fun getCurrentProfile(): Profile? {
         val uid = currentUserId ?: return null
         return profiles[uid]
@@ -836,6 +879,13 @@ class DemoSakinahRepository : SakinahRepository {
         }
         val newId = "demo-user-${UUID.randomUUID().toString().take(8)}"
         val now = nowIso()
+        val isAkhwat = input.gender == Gender.AKHWAT
+        val cleanWaliWa = if (isAkhwat) {
+            input.waliWhatsapp.trim().replace(Regex("[^0-9+]"), "")
+        } else {
+            ""
+        }
+        val cleanWaliName = if (isAkhwat) input.waliName.trim() else ""
         val profile = Profile(
             id = newId,
             name = input.name.trim(),
@@ -843,6 +893,10 @@ class DemoSakinahRepository : SakinahRepository {
             gender = input.gender.dbValue,
             age = input.age,
             city = input.city,
+            photoUrl = input.photoUrl,
+            hasWaliContact = cleanWaliWa.isNotBlank(),
+            waliName = cleanWaliName,
+            waliWhatsapp = cleanWaliWa,
             lastActiveAt = now,
             isVerified = false,
             isActive = true,
@@ -896,6 +950,13 @@ class DemoSakinahRepository : SakinahRepository {
 
     override suspend fun updateMyProfile(payload: ProfileUpdatePayload): Profile {
         val existing = requireActiveProfile()
+        val isAkhwat = existing.genderEnum == Gender.AKHWAT
+        val cleanWaliWa = if (isAkhwat) {
+            payload.waliWhatsapp.trim().replace(Regex("[^0-9+]"), "")
+        } else {
+            ""
+        }
+        val cleanWaliName = if (isAkhwat) payload.waliName.trim() else ""
         val updated = existing.copy(
             name = payload.name,
             age = payload.age,
@@ -910,6 +971,10 @@ class DemoSakinahRepository : SakinahRepository {
             qaNikah = payload.qaNikah,
             isActive = payload.isActive,
             hideFullNameUntilMatch = payload.hideFullNameUntilMatch,
+            photoUrl = payload.photoUrl,
+            hasWaliContact = cleanWaliWa.isNotBlank(),
+            waliName = cleanWaliName,
+            waliWhatsapp = cleanWaliWa,
             lastActiveAt = nowIso()
         )
         profiles[existing.id] = updated
@@ -932,6 +997,7 @@ class DemoSakinahRepository : SakinahRepository {
                     !isBlockedBetween(me.id, candidate.id)
             }
             .sortedByDescending { it.lastActiveAt }
+            .map { it.publicView() }
     }
 
     override suspend fun getOutgoingLikeCount(): Int {
@@ -958,7 +1024,7 @@ class DemoSakinahRepository : SakinahRepository {
         }
 
         val mutual = isMutualMatch(me.id, targetProfile.id)
-        return LikeActionResult(isMutualMatch = mutual, targetProfile = targetProfile)
+        return LikeActionResult(isMutualMatch = mutual, targetProfile = targetProfile.publicView())
     }
 
     override suspend fun fetchMatches(): List<MatchSummary> {
@@ -969,7 +1035,7 @@ class DemoSakinahRepository : SakinahRepository {
             .mapNotNull { like ->
                 val partner = profiles[like.toUserId] ?: return@mapNotNull null
                 MatchSummary(
-                    profile = partner,
+                    profile = partner.publicView(),
                     isMutual = isMutualMatch(me.id, partner.id),
                     likedAt = like.createdAt,
                     note = privateNotes[me.id to partner.id]
@@ -1023,7 +1089,7 @@ class DemoSakinahRepository : SakinahRepository {
             val partner = profiles[pid] ?: return@mapNotNull null
             val latest = msgs.first()
             ChatThreadSummary(
-                profile = partner,
+                profile = partner.publicView(),
                 isMutual = isMutualMatch(me.id, pid),
                 lastMessage = latest.content,
                 lastSenderId = latest.senderId,
@@ -1346,5 +1412,73 @@ class DemoSakinahRepository : SakinahRepository {
         if (idx >= 0) {
             reports[idx] = reports[idx].copy(status = status)
         }
+    }
+
+    override suspend fun fetchNadzorInfo(partnerId: String): NadzorInfo {
+        val me = requireActiveProfile()
+        if (!isMutualMatch(me.id, partnerId)) {
+            return NadzorInfo(partnerId = partnerId)
+        }
+        val partner = profiles[partnerId] ?: return NadzorInfo(partnerId = partnerId)
+        val (ikhwanId, akhwatId) = if (me.genderEnum == Gender.IKHWAN) {
+            me.id to partnerId
+        } else {
+            partnerId to me.id
+        }
+        val akhwatProfile = if (akhwatId == me.id) me else partner
+        val stored = nadzorRequests[ikhwanId to akhwatId]
+        val hasWali = akhwatProfile.waliWhatsapp.isNotBlank()
+        val canReveal = (stored?.waliRequested == true) || (me.id == akhwatId)
+
+        return NadzorInfo(
+            partnerId = partnerId,
+            waliRequested = stored?.waliRequested == true,
+            hasWaliContact = hasWali,
+            waliName = if (canReveal) akhwatProfile.waliName else "",
+            waliWhatsapp = if (canReveal) akhwatProfile.waliWhatsapp else "",
+            nadzorDay = stored?.nadzorDay.orEmpty(),
+            nadzorDate = stored?.nadzorDate ?: 0,
+            nadzorMonth = stored?.nadzorMonth.orEmpty(),
+            nadzorYear = stored?.nadzorYear ?: 2026,
+            nadzorTime = stored?.nadzorTime.orEmpty(),
+            notes = stored?.notes.orEmpty(),
+            updatedAt = stored?.updatedAt
+        )
+    }
+
+    override suspend fun saveNadzorAndRequestWali(
+        partnerId: String,
+        input: NadzorScheduleInput
+    ): NadzorInfo {
+        delay(200)
+        val me = requireActiveProfile()
+        val partner = profiles[partnerId]
+            ?: throw IllegalArgumentException("Profil calon pasangan tidak ditemukan.")
+        if (!isMutualMatch(me.id, partnerId)) {
+            throw IllegalStateException("Fitur hubungi wali & jadwal nadzor hanya terbuka untuk pasangan saling cocok.")
+        }
+        if (me.genderEnum != Gender.IKHWAN || partner.genderEnum != Gender.AKHWAT) {
+            throw IllegalStateException("Permintaan kontak wali & jadwal nadzor diajukan oleh pihak Ikhwan kepada wali Akhwat.")
+        }
+
+        val key = me.id to partnerId
+        val existing = nadzorRequests[key]
+        val hasNewDate = input.date in 1..31
+        val merged = NadzorInfo(
+            partnerId = partnerId,
+            waliRequested = true,
+            hasWaliContact = partner.waliWhatsapp.isNotBlank(),
+            waliName = partner.waliName,
+            waliWhatsapp = partner.waliWhatsapp,
+            nadzorDay = input.day.trim().ifBlank { existing?.nadzorDay.orEmpty() },
+            nadzorDate = if (hasNewDate) input.date else (existing?.nadzorDate ?: 0),
+            nadzorMonth = input.month.trim().ifBlank { existing?.nadzorMonth.orEmpty() },
+            nadzorYear = if (hasNewDate) input.year else (existing?.nadzorYear ?: input.year),
+            nadzorTime = input.time.trim().ifBlank { existing?.nadzorTime.orEmpty() },
+            notes = input.notes.trim().ifBlank { existing?.notes.orEmpty() },
+            updatedAt = nowIso()
+        )
+        nadzorRequests[key] = merged
+        return merged
     }
 }

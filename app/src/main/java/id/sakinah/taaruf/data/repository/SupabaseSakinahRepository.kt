@@ -12,6 +12,7 @@ import id.sakinah.taaruf.data.model.ChatInboxData
 import id.sakinah.taaruf.data.model.ChatModerationException
 import id.sakinah.taaruf.data.model.ChatThreadSummary
 import id.sakinah.taaruf.data.model.ChatViolationResult
+import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.LikeInsertPayload
 import id.sakinah.taaruf.data.model.LikeRecord
@@ -19,6 +20,8 @@ import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.MessageInsertPayload
 import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
+import id.sakinah.taaruf.data.model.NadzorInfo
+import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -30,7 +33,10 @@ import id.sakinah.taaruf.data.model.QuotaExceededException
 import id.sakinah.taaruf.data.model.QuotaKind
 import id.sakinah.taaruf.data.model.ReportInsertPayload
 import id.sakinah.taaruf.data.model.ReportRecord
+import id.sakinah.taaruf.data.model.SaveNadzorRpcParams
 import id.sakinah.taaruf.data.model.SignUpInput
+import id.sakinah.taaruf.data.model.SupabaseProfileUpdatePayload
+import id.sakinah.taaruf.data.model.WaliContactRecord
 import id.sakinah.taaruf.data.remote.SupabaseClientProvider
 import id.sakinah.taaruf.domain.ContactInfoDetector
 import io.github.jan.supabase.SupabaseClient
@@ -68,11 +74,25 @@ class SupabaseSakinahRepository(
 
     override suspend fun getCurrentProfile(): Profile? {
         val userId = client.auth.currentUserOrNull()?.id ?: return null
-        return client.postgrest.from("profiles")
+        val base = client.postgrest.from("profiles")
             .select {
                 filter { eq("id", userId) }
             }
-            .decodeSingleOrNull<Profile>()
+            .decodeSingleOrNull<Profile>() ?: return null
+
+        if (base.genderEnum != Gender.AKHWAT) return base
+
+        val wali = runCatching {
+            client.postgrest.rpc("get_my_wali_contact")
+                .decodeList<WaliContactRecord>()
+                .firstOrNull()
+        }.getOrNull() ?: return base
+
+        return base.copy(
+            waliName = wali.waliName,
+            waliWhatsapp = wali.waliWhatsapp,
+            hasWaliContact = wali.waliWhatsapp.isNotBlank() || base.hasWaliContact
+        )
     }
 
     override suspend fun signIn(email: String, password: String): Profile {
@@ -101,10 +121,24 @@ class SupabaseSakinahRepository(
             name = input.name.trim(),
             gender = input.gender.dbValue,
             age = input.age,
-            city = input.city
+            city = input.city,
+            photoUrl = input.photoUrl
         )
 
         client.postgrest.from("profiles").insert(insertPayload)
+        if (input.gender == Gender.AKHWAT &&
+            (input.waliWhatsapp.isNotBlank() || input.waliName.isNotBlank())
+        ) {
+            runCatching {
+                client.postgrest.rpc(
+                    function = "upsert_my_wali_contact",
+                    parameters = buildJsonObject {
+                        put("p_wali_name", input.waliName.trim())
+                        put("p_wali_whatsapp", input.waliWhatsapp.trim())
+                    }
+                )
+            }
+        }
         touchLastActive()
         return getCurrentProfile()
             ?: throw IllegalStateException("Gagal memuat profil setelah pendaftaran.")
@@ -130,8 +164,33 @@ class SupabaseSakinahRepository(
 
     override suspend fun updateMyProfile(payload: ProfileUpdatePayload): Profile {
         val userId = requireUserId()
-        client.postgrest.from("profiles").update(payload) {
+        val supabasePayload = SupabaseProfileUpdatePayload(
+            name = payload.name,
+            age = payload.age,
+            city = payload.city,
+            job = payload.job,
+            bio = payload.bio,
+            interests = payload.interests,
+            ciriKarakter = payload.ciriKarakter,
+            quranDetail = payload.quranDetail,
+            biodata = payload.biodata,
+            qaAgama = payload.qaAgama,
+            qaNikah = payload.qaNikah,
+            isActive = payload.isActive,
+            hideFullNameUntilMatch = payload.hideFullNameUntilMatch,
+            photoUrl = payload.photoUrl
+        )
+        client.postgrest.from("profiles").update(supabasePayload) {
             filter { eq("id", userId) }
+        }
+        runCatching {
+            client.postgrest.rpc(
+                function = "upsert_my_wali_contact",
+                parameters = buildJsonObject {
+                    put("p_wali_name", payload.waliName.trim())
+                    put("p_wali_whatsapp", payload.waliWhatsapp.trim())
+                }
+            )
         }
         return getCurrentProfile()
             ?: throw IllegalStateException("Gagal memuat ulang profil setelah disimpan.")
@@ -618,12 +677,32 @@ class SupabaseSakinahRepository(
             throw IllegalAccessException("Akses ditolak: akun Anda bukan Super Admin.")
         }
 
-        val participants = client.postgrest.from("profiles")
+        val rawParticipants = client.postgrest.from("profiles")
             .select {
                 filter { eq("role", "user") }
                 order("created_at", Order.DESCENDING)
             }
             .decodeList<Profile>()
+
+        val waliMap = runCatching {
+            client.postgrest.from("profile_wali_contacts")
+                .select()
+                .decodeList<WaliContactRecord>()
+                .associateBy { it.userId }
+        }.getOrDefault(emptyMap())
+
+        val participants = rawParticipants.map { p ->
+            val wali = waliMap[p.id]
+            if (wali != null) {
+                p.copy(
+                    waliName = wali.waliName,
+                    waliWhatsapp = wali.waliWhatsapp,
+                    hasWaliContact = wali.waliWhatsapp.isNotBlank() || p.hasWaliContact
+                )
+            } else {
+                p
+            }
+        }
 
         val emailMap = runCatching {
             client.postgrest.rpc("admin_get_participant_emails")
@@ -709,5 +788,33 @@ class SupabaseSakinahRepository(
                 status = status
             )
         )
+    }
+
+    override suspend fun fetchNadzorInfo(partnerId: String): NadzorInfo {
+        return client.postgrest.rpc(
+            function = "get_nadzor_info",
+            parameters = buildJsonObject {
+                put("p_partner_id", partnerId)
+            }
+        ).decodeList<NadzorInfo>().firstOrNull() ?: NadzorInfo(partnerId = partnerId)
+    }
+
+    override suspend fun saveNadzorAndRequestWali(
+        partnerId: String,
+        input: NadzorScheduleInput
+    ): NadzorInfo {
+        return client.postgrest.rpc(
+            function = "save_nadzor_and_reveal_wali",
+            parameters = SaveNadzorRpcParams(
+                partnerId = partnerId,
+                nadzorDay = input.day.trim(),
+                nadzorDate = input.date,
+                nadzorMonth = input.month.trim(),
+                nadzorYear = input.year,
+                nadzorTime = input.time.trim(),
+                notes = input.notes.trim()
+            )
+        ).decodeList<NadzorInfo>().firstOrNull()
+            ?: throw IllegalStateException("Gagal menyimpan jadwal nadzor dan memuat kontak wali.")
     }
 }

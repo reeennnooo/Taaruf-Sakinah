@@ -354,17 +354,23 @@ fun SakinahRootScreen(
                 isMutualMatch = state.activeChatIsMutual,
                 usedChatPartnersCount = state.chatInbox.usedChatPartnersCount,
                 messages = state.chatMessages,
+                nadzorInfo = state.activeNadzorInfo,
+                isNadzorLoading = state.isNadzorLoading,
+                isSavingNadzor = state.isSavingNadzor,
                 isLoading = state.isChatLoading,
                 isSending = state.isSendingMessage,
                 onBack = viewModel::closeChat,
                 onSendMessage = viewModel::sendChatMessage,
+                onRequestWaliContact = viewModel::requestWaliContactOnly,
+                onSaveNadzorSchedule = viewModel::saveNadzorSchedule,
                 onViewBiodata = {
                     viewModel.openBiodataSheet(activeChatPartner, isMutualMatch = state.activeChatIsMutual)
                 },
                 onReport = { viewModel.requestReportUser(activeChatPartner) },
                 onBlock = { viewModel.requestBlockUser(activeChatPartner) },
                 onOpenUpgrade = { viewModel.openUpgradeSheet() },
-                onContactAdmin = ::contactAdminForUnblock
+                onContactAdmin = ::contactAdminForUnblock,
+                onShowMessage = viewModel::showMessage
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -385,11 +391,24 @@ fun SakinahRootScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SakinahRoseSoft
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Favorite,
+                                    contentDescription = null,
+                                    tint = SakinahRose,
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .size(18.dp)
+                                )
+                            }
                             Text(
                                 text = "Sakinah",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = SakinahRose,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                             if (state.isDemoMode) {
                                 Surface(

@@ -46,15 +46,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
+import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.SakinahCard
 import id.sakinah.taaruf.ui.components.VerifiedBadge
 import id.sakinah.taaruf.ui.state.SakinahUiState
 import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.SakinahBackground
+import id.sakinah.taaruf.ui.theme.SakinahGold
+import id.sakinah.taaruf.ui.theme.SakinahGoldBorder
+import id.sakinah.taaruf.ui.theme.SakinahGoldSoft
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
 import id.sakinah.taaruf.ui.theme.SakinahRoseDark
@@ -76,6 +81,7 @@ fun MatchesScreen(
     onCancelMatch: (String) -> Unit
 ) {
     var cancelTarget by remember { mutableStateOf<MatchSummary?>(null) }
+    val isCurrentUserIkhwan = state.currentUser?.genderEnum == Gender.IKHWAN
 
     Column(
         modifier = Modifier
@@ -96,7 +102,7 @@ fun MatchesScreen(
                     style = MaterialTheme.typography.headlineMedium
                 )
                 Text(
-                    text = "Kelola obrolan, biodata, dan catatan istikharah pribadi Anda",
+                    text = "Kelola obrolan, foto calon, nadzor wali, dan catatan istikharah Anda",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -136,6 +142,7 @@ fun MatchesScreen(
                     state.mutualMatches.forEach { match ->
                         MatchItemCard(
                             match = match,
+                            showIkhwanNadzorHint = isCurrentUserIkhwan && match.isMutual,
                             onOpenChat = { onOpenChat(match.profile, true) },
                             onViewBiodata = { onViewBiodata(match.profile, true) },
                             onOpenNotes = { onOpenPrivateNotes(match) },
@@ -173,6 +180,7 @@ fun MatchesScreen(
                     state.pendingMatches.forEach { match ->
                         MatchItemCard(
                             match = match,
+                            showIkhwanNadzorHint = false,
                             onOpenChat = { onOpenChat(match.profile, false) },
                             onViewBiodata = { onViewBiodata(match.profile, false) },
                             onOpenNotes = { onOpenPrivateNotes(match) },
@@ -265,6 +273,7 @@ private fun SectionHeader(
 @Composable
 private fun MatchItemCard(
     match: MatchSummary,
+    showIkhwanNadzorHint: Boolean,
     onOpenChat: (() -> Unit)?,
     onViewBiodata: () -> Unit,
     onOpenNotes: () -> Unit,
@@ -272,6 +281,15 @@ private fun MatchItemCard(
 ) {
     val profile = match.profile
     val stage = match.note?.stage
+    var showPhotoPreview by remember { mutableStateOf(false) }
+
+    if (showPhotoPreview && profile.hasPhoto) {
+        PhotoPreviewDialog(
+            photoUrl = profile.photoUrl,
+            name = profile.displayName(match.isMutual),
+            onDismiss = { showPhotoPreview = false }
+        )
+    }
 
     SakinahCard(
         borderColor = if (match.isMutual) SakinahRose.copy(alpha = 0.45f) else SakinahRoseBorder
@@ -283,7 +301,11 @@ private fun MatchItemCard(
             ProfileAvatarCircle(
                 initials = profile.avatarInitials(match.isMutual),
                 gender = profile.genderEnum,
-                size = 52.dp
+                size = 56.dp,
+                photoUrl = profile.photoUrl,
+                onClick = if (profile.hasPhoto) {
+                    { showPhotoPreview = true }
+                } else null
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -309,6 +331,23 @@ private fun MatchItemCard(
                     ).joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
                     color = SakinahTextSecondary
+                )
+            }
+        }
+
+        if (showIkhwanNadzorHint) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = SakinahGoldSoft,
+                border = BorderStroke(1.dp, SakinahGoldBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Buka Obrolan untuk melihat foto calon, Hubungi Wali & Tentukan Waktu Nadzor.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SakinahGold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
         }
