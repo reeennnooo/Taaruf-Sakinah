@@ -30,8 +30,9 @@ enum class PlanTier(
     val title: String,
     val priceRupiah: Int,
     val priceLabel: String,
-    val maxLikes: Int?,       // null = tanpa batas
-    val maxMessagesPerMatch: Int?, // null = tanpa batas
+    val maxLikes: Int?,            // null = menyukai tanpa batas
+    val maxChatPartners: Int?,     // null = bebas chat ke berapa pun orang pilihan
+    val maxMessagesPerMatch: Int?, // null = bebas pembicaraan chat per pilihan
     val tagline: String
 ) {
     FREE(
@@ -39,40 +40,69 @@ enum class PlanTier(
         title = "Paket Gratis",
         priceRupiah = 0,
         priceLabel = "Rp 0",
-        maxLikes = 2,
-        maxMessagesPerMatch = 2,
-        tagline = "Cocok untuk mulai mengenal layanan Sakinah"
+        maxLikes = null,
+        maxChatPartners = 3,
+        maxMessagesPerMatch = 3,
+        tagline = "Suka tanpa batas • Chat 3 orang pilihan (3x chat/pilihan)"
     ),
-    MEMBER(
+    MEMBER_50(
+        dbValue = "member_50",
+        title = "Member 50 Rb",
+        priceRupiah = 50_000,
+        priceLabel = "Rp 50.000",
+        maxLikes = null,
+        maxChatPartners = 10,
+        maxMessagesPerMatch = 10,
+        tagline = "Suka tanpa batas • Chat 10 orang pilihan (10x chat/pilihan)"
+    ),
+    MEMBER_100(
+        dbValue = "member_100",
+        title = "Member 100 Rb",
+        priceRupiah = 100_000,
+        priceLabel = "Rp 100.000",
+        maxLikes = null,
+        maxChatPartners = 20,
+        maxMessagesPerMatch = 20,
+        tagline = "Suka tanpa batas • Chat 20 orang pilihan (20x chat/pilihan)"
+    ),
+    MEMBER_200(
         dbValue = "member",
-        title = "Daftar Member",
+        title = "Member 200 Rb",
         priceRupiah = 200_000,
         priceLabel = "Rp 200.000",
-        maxLikes = 5,
-        maxMessagesPerMatch = 10,
-        tagline = "Pilihan ideal untuk ikhtiar ta'aruf lebih leluasa"
+        maxLikes = null,
+        maxChatPartners = 30,
+        maxMessagesPerMatch = 30,
+        tagline = "Suka tanpa batas • Chat 30 orang pilihan (30x chat/pilihan)"
     ),
     VIP(
         dbValue = "vip",
-        title = "Daftar VIP",
+        title = "Member VIP 500 Rb",
         priceRupiah = 500_000,
         priceLabel = "Rp 500.000",
         maxLikes = null,
+        maxChatPartners = null,
         maxMessagesPerMatch = null,
-        tagline = "Kebebasan penuh memilih calon & berdiskusi tanpa batas"
+        tagline = "Suka tanpa batas • Bebas chat tanpa batas orang & percakapan"
     );
 
     val rank: Int
         get() = when (this) {
             FREE -> 0
-            MEMBER -> 1
-            VIP -> 2
+            MEMBER_50 -> 1
+            MEMBER_100 -> 2
+            MEMBER_200 -> 3
+            VIP -> 4
         }
 
     companion object {
+        val paidTiers: List<PlanTier> = listOf(MEMBER_50, MEMBER_100, MEMBER_200, VIP)
+
         fun fromDb(value: String): PlanTier = when (value.lowercase()) {
-            "vip" -> VIP
-            "member" -> MEMBER
+            "vip", "member_500" -> VIP
+            "member", "member_200" -> MEMBER_200
+            "member_100" -> MEMBER_100
+            "member_50" -> MEMBER_50
             else -> FREE
         }
     }
@@ -179,6 +209,9 @@ data class Profile(
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("hide_full_name_until_match") val hideFullNameUntilMatch: Boolean = false,
     @SerialName("plan_tier") val planTier: String = "free",
+    @SerialName("chat_warning_count") val chatWarningCount: Int = 0,
+    @SerialName("is_chat_blocked") val isChatBlocked: Boolean = false,
+    @SerialName("chat_blocked_reason") val chatBlockedReason: String = "",
     @SerialName("created_at") val createdAt: String = ""
 ) {
     val genderEnum: Gender get() = Gender.fromDb(gender)
@@ -366,6 +399,26 @@ data class MatchSummary(
     val note: PrivateNote?
 )
 
+data class ChatThreadSummary(
+    val profile: Profile,
+    val isMutual: Boolean,
+    val lastMessage: String,
+    val lastSenderId: String,
+    val lastMessageAt: String,
+    val sentByMeCount: Int
+)
+
+data class ChatInboxData(
+    val usedChatPartnersCount: Int = 0,
+    val threads: List<ChatThreadSummary> = emptyList()
+)
+
+@Serializable
+data class ChatViolationResult(
+    @SerialName("chat_warning_count") val chatWarningCount: Int = 0,
+    @SerialName("is_chat_blocked") val isChatBlocked: Boolean = false
+)
+
 data class LikeActionResult(
     val isMutualMatch: Boolean,
     val targetProfile: Profile
@@ -393,7 +446,8 @@ data class AdminUpdateParticipantParams(
     @SerialName("p_user_id") val userId: String,
     @SerialName("p_is_verified") val isVerified: Boolean,
     @SerialName("p_plan_tier") val planTier: String,
-    @SerialName("p_is_active") val isActive: Boolean
+    @SerialName("p_is_active") val isActive: Boolean,
+    @SerialName("p_unblock_chat") val unblockChat: Boolean = false
 )
 
 @Serializable
@@ -430,7 +484,14 @@ data class AdminDashboardData(
 
 class QuotaExceededException(val kind: QuotaKind, message: String) : Exception(message)
 
+class ChatModerationException(
+    val warningCount: Int,
+    val isChatBlocked: Boolean,
+    override val message: String
+) : Exception(message)
+
 enum class QuotaKind {
     LIKES,
+    CHAT_PARTNERS,
     MESSAGES
 }

@@ -8,6 +8,10 @@ import id.sakinah.taaruf.data.model.AdminResolveReportParams
 import id.sakinah.taaruf.data.model.AdminUpdateParticipantParams
 import id.sakinah.taaruf.data.model.BlockInsertPayload
 import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.ChatInboxData
+import id.sakinah.taaruf.data.model.ChatModerationException
+import id.sakinah.taaruf.data.model.ChatThreadSummary
+import id.sakinah.taaruf.data.model.ChatViolationResult
 import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.LikeInsertPayload
 import id.sakinah.taaruf.data.model.LikeRecord
@@ -28,6 +32,7 @@ import id.sakinah.taaruf.data.model.ReportInsertPayload
 import id.sakinah.taaruf.data.model.ReportRecord
 import id.sakinah.taaruf.data.model.SignUpInput
 import id.sakinah.taaruf.data.remote.SupabaseClientProvider
+import id.sakinah.taaruf.domain.ContactInfoDetector
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.functions.functions
 import io.github.jan.supabase.gotrue.auth
@@ -175,17 +180,6 @@ class SupabaseSakinahRepository(
         val me = getCurrentProfile()
             ?: throw IllegalStateException("Profil pengguna tidak ditemukan.")
 
-        val maxLikes = me.planEnum.maxLikes
-        if (maxLikes != null) {
-            val currentCount = getOutgoingLikeCount()
-            if (currentCount >= maxLikes) {
-                throw QuotaExceededException(
-                    kind = QuotaKind.LIKES,
-                    message = "Kuota pilihan calon untuk ${me.planEnum.title} (maks. $maxLikes calon) telah terpakai."
-                )
-            }
-        }
-
         try {
             client.postgrest.from("likes").insert(
                 LikeInsertPayload(
@@ -307,6 +301,61 @@ class SupabaseSakinahRepository(
             )
     }
 
+    override suspend fun fetchChatInbox(): ChatInboxData {
+        val userId = requireUserId()
+        val allMessages = client.postgrest.from("messages")
+            .select {
+                order("created_at", Order.DESCENDING)
+            }
+            .decodeList<MessageRecord>()
+
+        val usedPartners = allMessages
+            .filter { it.senderId == userId }
+            .map { it.receiverId }
+            .distinct()
+            .size
+
+        val grouped = allMessages.groupBy { msg ->
+            if (msg.senderId == userId) msg.receiverId else msg.senderId
+        }
+        if (grouped.isEmpty()) {
+            return ChatInboxData(usedChatPartnersCount = usedPartners, threads = emptyList())
+        }
+
+        val partnerIds = grouped.keys.toList()
+        val profilesById = client.postgrest.from("profiles")
+            .select {
+                filter { isIn("id", partnerIds) }
+            }
+            .decodeList<Profile>()
+            .associateBy { it.id }
+
+        val allLikes = runCatching {
+            client.postgrest.from("likes").select().decodeList<LikeRecord>()
+        }.getOrDefault(emptyList())
+        val outgoingSet = allLikes.filter { it.fromUserId == userId }.map { it.toUserId }.toSet()
+        val incomingSet = allLikes.filter { it.toUserId == userId }.map { it.fromUserId }.toSet()
+
+        val threads = grouped.mapNotNull { (pid, msgs) ->
+            val partner = profilesById[pid] ?: return@mapNotNull null
+            val latest = msgs.first()
+            val sentByMe = msgs.count { it.senderId == userId }
+            ChatThreadSummary(
+                profile = partner,
+                isMutual = pid in outgoingSet && pid in incomingSet,
+                lastMessage = latest.content,
+                lastSenderId = latest.senderId,
+                lastMessageAt = latest.createdAt,
+                sentByMeCount = sentByMe
+            )
+        }.sortedByDescending { it.lastMessageAt }
+
+        return ChatInboxData(
+            usedChatPartnersCount = usedPartners,
+            threads = threads
+        )
+    }
+
     override suspend fun fetchMessages(partnerId: String): List<MessageRecord> {
         val userId = requireUserId()
         val all = client.postgrest.from("messages")
@@ -370,15 +419,66 @@ class SupabaseSakinahRepository(
         val trimmed = content.trim()
         require(trimmed.isNotEmpty()) { "Pesan tidak boleh kosong." }
 
-        val maxMessages = me.planEnum.maxMessagesPerMatch
-        if (maxMessages != null) {
-            val sentCount = fetchMessages(partnerId).count { it.senderId == me.id }
-            if (sentCount >= maxMessages) {
+        if (me.isChatBlocked) {
+            throw ChatModerationException(
+                warningCount = me.chatWarningCount,
+                isChatBlocked = true,
+                message = "Fitur obrolan Anda diblokir karena mengulangi pengiriman nomor telepon/WA setelah 3 kali peringatan. Silakan hubungi Admin Sakinah untuk membuka blokiran."
+            )
+        }
+
+        // Deteksi otomatis nomor telepon atau WhatsApp (angka maupun huruf) -> auto-delete & catat peringatan di server
+        val detection = ContactInfoDetector.detect(trimmed)
+        if (detection.detected) {
+            val violation = runCatching {
+                client.postgrest.rpc(
+                    function = "record_chat_contact_violation",
+                    parameters = buildJsonObject { put("p_reason", detection.reason) }
+                ).decodeList<ChatViolationResult>().firstOrNull()
+            }.getOrNull()
+
+            val nextWarning = violation?.chatWarningCount ?: (me.chatWarningCount + 1)
+            val nowBlocked = violation?.isChatBlocked ?: (nextWarning > 3)
+
+            val warningMessage = when {
+                nowBlocked ->
+                    "Pesan otomatis dihapus dan fitur obrolan Anda kini DIBLOKIR karena mengulangi pengiriman nomor telepon/WhatsApp setelah 3 kali peringatan. Silakan hubungi Admin Sakinah untuk membuka blokiran."
+                nextWarning >= 3 ->
+                    "Peringatan 3/3 (Terakhir): Pesan Anda otomatis dihapus karena terdeteksi mengirimkan nomor telepon atau WhatsApp. Jika masih diulangi, fitur obrolan Anda akan diblokir dan harus menghubungi Admin untuk membukanya."
+                else ->
+                    "Peringatan $nextWarning/3: Pesan Anda otomatis dihapus karena terdeteksi mengirimkan nomor telepon atau WhatsApp (angka/huruf). Mohon tetap berkomunikasi di ruang obrolan Sakinah."
+            }
+            throw ChatModerationException(
+                warningCount = nextWarning,
+                isChatBlocked = nowBlocked,
+                message = warningMessage
+            )
+        }
+
+        val allSent = client.postgrest.from("messages")
+            .select {
+                filter { eq("sender_id", me.id) }
+            }
+            .decodeList<MessageRecord>()
+
+        val sentToPartner = allSent.count { it.receiverId == partnerId }
+        val maxPartners = me.planEnum.maxChatPartners
+        if (sentToPartner == 0 && maxPartners != null) {
+            val distinctPartners = allSent.map { it.receiverId }.distinct().size
+            if (distinctPartners >= maxPartners) {
                 throw QuotaExceededException(
-                    kind = QuotaKind.MESSAGES,
-                    message = "Kuota pesan untuk ${me.planEnum.title} (maks. $maxMessages pesan per calon) telah habis."
+                    kind = QuotaKind.CHAT_PARTNERS,
+                    message = "Batas berkomunikasi obrolan ${me.planEnum.title} (maksimal $maxPartners orang pilihan) telah tercapai. Silakan upgrade paket."
                 )
             }
+        }
+
+        val maxMessages = me.planEnum.maxMessagesPerMatch
+        if (maxMessages != null && sentToPartner >= maxMessages) {
+            throw QuotaExceededException(
+                kind = QuotaKind.MESSAGES,
+                message = "Kuota pembicaraan obrolan ${me.planEnum.title} (maksimal $maxMessages kali chat per pilihan) telah habis. Silakan upgrade paket."
+            )
         }
 
         return try {
@@ -395,15 +495,30 @@ class SupabaseSakinahRepository(
                 .decodeSingle<MessageRecord>()
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
-            if (msg.contains("QUOTA_MESSAGES_EXCEEDED", ignoreCase = true) ||
-                msg.contains("Kuota pesan", ignoreCase = true)
-            ) {
-                throw QuotaExceededException(
-                    kind = QuotaKind.MESSAGES,
-                    message = "Kuota pesan Anda untuk calon ini telah habis. Silakan upgrade paket."
-                )
+            when {
+                msg.contains("CHAT_BLOCKED_BY_MODERATION", ignoreCase = true) -> {
+                    throw ChatModerationException(
+                        warningCount = me.chatWarningCount.coerceAtLeast(4),
+                        isChatBlocked = true,
+                        message = "Fitur obrolan Anda diblokir karena pelanggaran pengiriman nomor telepon/WA. Silakan hubungi Admin Sakinah untuk membuka blokiran."
+                    )
+                }
+                msg.contains("QUOTA_CHAT_PARTNERS_EXCEEDED", ignoreCase = true) -> {
+                    throw QuotaExceededException(
+                        kind = QuotaKind.CHAT_PARTNERS,
+                        message = "Batas orang pilihan untuk obrolan pada paket Anda telah tercapai. Silakan upgrade paket."
+                    )
+                }
+                msg.contains("QUOTA_MESSAGES_EXCEEDED", ignoreCase = true) ||
+                    msg.contains("Kuota pembicaraan", ignoreCase = true) ||
+                    msg.contains("Kuota pesan", ignoreCase = true) -> {
+                    throw QuotaExceededException(
+                        kind = QuotaKind.MESSAGES,
+                        message = "Kuota pembicaraan obrolan Anda untuk calon ini telah habis. Silakan upgrade paket."
+                    )
+                }
+                else -> throw e
             }
-            throw e
         }
     }
 
@@ -444,8 +559,8 @@ class SupabaseSakinahRepository(
     }
 
     override suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse {
-        require(targetTier == PlanTier.MEMBER || targetTier == PlanTier.VIP) {
-            "Paket pembayaran hanya tersedia untuk Member atau VIP."
+        require(targetTier in PlanTier.paidTiers) {
+            "Paket pembayaran hanya tersedia untuk paket Member 50 Rb, 100 Rb, 200 Rb, atau VIP 500 Rb."
         }
 
         val response = client.functions.invoke(
@@ -571,7 +686,8 @@ class SupabaseSakinahRepository(
         userId: String,
         isVerified: Boolean,
         planTier: PlanTier,
-        isActive: Boolean
+        isActive: Boolean,
+        unblockChat: Boolean
     ): Profile {
         return client.postgrest.rpc(
             function = "admin_update_participant",
@@ -579,7 +695,8 @@ class SupabaseSakinahRepository(
                 userId = userId,
                 isVerified = isVerified,
                 planTier = planTier.dbValue,
-                isActive = isActive
+                isActive = isActive,
+                unblockChat = unblockChat
             )
         ).decodeSingle<Profile>()
     }

@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -52,13 +56,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.data.update.AppUpdateManager
 import id.sakinah.taaruf.data.update.AppUpdateNotificationHelper
 import id.sakinah.taaruf.domain.CompatibilityCalculator
@@ -69,9 +76,11 @@ import id.sakinah.taaruf.ui.components.PrivateNotesBottomSheet
 import id.sakinah.taaruf.ui.components.ReportUserDialog
 import id.sakinah.taaruf.ui.components.UpdateAvailableBanner
 import id.sakinah.taaruf.ui.components.UpgradeMembershipBottomSheet
+import id.sakinah.taaruf.ui.components.launchContactAdminEmail
 import id.sakinah.taaruf.ui.components.launchCustomTabUrl
 import id.sakinah.taaruf.ui.state.SakinahUiState
 import id.sakinah.taaruf.ui.state.SakinahViewModel
+import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseSoft
@@ -79,6 +88,7 @@ import id.sakinah.taaruf.ui.theme.SakinahSurface
 import id.sakinah.taaruf.ui.theme.SakinahTeal
 import id.sakinah.taaruf.ui.theme.SakinahTealDark
 import id.sakinah.taaruf.ui.theme.SakinahTealSoft
+import id.sakinah.taaruf.ui.theme.WarningAmber
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,6 +100,7 @@ fun SakinahRootScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var lastNotifiedVersionCode by rememberSaveable { mutableIntStateOf(-1) }
@@ -317,7 +328,22 @@ fun SakinahRootScreen(
         return
     }
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Jelajahi, 1 = Cocok, 2 = Profil Saya
+    fun contactAdminForUnblock() {
+        val launched = launchContactAdminEmail(
+            context = context,
+            userName = currentUser.name,
+            userId = currentUser.id,
+            reason = currentUser.chatBlockedReason
+        )
+        if (!launched) {
+            clipboard.setText(AnnotatedString(SakinahConstants.ADMIN_CONTACT_EMAIL))
+            viewModel.showMessage(
+                "Email Admin (${SakinahConstants.ADMIN_CONTACT_EMAIL}) disalin. Hubungi Admin dengan menyertakan nama akun Anda untuk membuka blokiran obrolan."
+            )
+        }
+    }
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Jelajahi, 1 = Cocok, 2 = Chat, 3 = Profil Saya
 
     val activeChatPartner = state.activeChatPartner
     if (activeChatPartner != null) {
@@ -325,15 +351,20 @@ fun SakinahRootScreen(
             ChatScreen(
                 me = currentUser,
                 partner = activeChatPartner,
+                isMutualMatch = state.activeChatIsMutual,
+                usedChatPartnersCount = state.chatInbox.usedChatPartnersCount,
                 messages = state.chatMessages,
                 isLoading = state.isChatLoading,
                 isSending = state.isSendingMessage,
                 onBack = viewModel::closeChat,
                 onSendMessage = viewModel::sendChatMessage,
-                onViewBiodata = { viewModel.openBiodataSheet(activeChatPartner, isMutualMatch = true) },
+                onViewBiodata = {
+                    viewModel.openBiodataSheet(activeChatPartner, isMutualMatch = state.activeChatIsMutual)
+                },
                 onReport = { viewModel.requestReportUser(activeChatPartner) },
                 onBlock = { viewModel.requestBlockUser(activeChatPartner) },
-                onOpenUpgrade = { viewModel.openUpgradeSheet() }
+                onOpenUpgrade = { viewModel.openUpgradeSheet() },
+                onContactAdmin = ::contactAdminForUnblock
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -432,10 +463,41 @@ fun SakinahRootScreen(
                         selected = selectedTab == 2,
                         onClick = {
                             selectedTab = 2
+                            viewModel.refreshChatInbox()
+                            viewModel.refreshMatches()
+                        },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (currentUser.isChatBlocked) {
+                                        Badge(containerColor = DangerRed, contentColor = Color.White) {
+                                            Text("!")
+                                        }
+                                    } else if (state.chatInbox.threads.isNotEmpty()) {
+                                        Badge(containerColor = SakinahTeal, contentColor = Color.White) {
+                                            Text("${state.chatInbox.threads.size}")
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = "Chat")
+                            }
+                        },
+                        label = { Text("Chat") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SakinahRose,
+                            selectedTextColor = SakinahRose,
+                            indicatorColor = SakinahRoseSoft
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = {
+                            selectedTab = 3
                             viewModel.refreshBlockedUsers()
                         },
                         icon = { Icon(Icons.Rounded.Person, contentDescription = "Profil Saya") },
-                        label = { Text("Profil Saya") },
+                        label = { Text("Profil") },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = SakinahRose,
                             selectedTextColor = SakinahRose,
@@ -480,7 +542,17 @@ fun SakinahRootScreen(
                             onOpenPrivateNotes = viewModel::openPrivateNoteSheet,
                             onCancelMatch = viewModel::cancelMatchOrLike
                         )
-                        2 -> ProfileScreen(
+                        2 -> ChatListScreen(
+                            state = state,
+                            onRefresh = {
+                                viewModel.refreshChatInbox()
+                                viewModel.refreshMatches()
+                            },
+                            onOpenChat = viewModel::openChat,
+                            onOpenUpgrade = { viewModel.openUpgradeSheet() },
+                            onContactAdmin = ::contactAdminForUnblock
+                        )
+                        3 -> ProfileScreen(
                             profile = currentUser,
                             blockedUsers = state.blockedUsers,
                             isSaving = state.isSavingProfile,
@@ -502,6 +574,73 @@ fun SakinahRootScreen(
     // -------------------------------------------------------------------------
     // DIALOG & BOTTOM SHEET GLOBAL
     // -------------------------------------------------------------------------
+
+    // Pop-up Peringatan Auto-Delete / Blokir Moderasi Obrolan (Nomor HP/WA)
+    state.chatModerationAlert?.let { alert ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissChatModerationAlert,
+            containerColor = SakinahSurface,
+            shape = RoundedCornerShape(20.dp),
+            icon = {
+                Icon(
+                    imageVector = if (alert.isChatBlocked) Icons.Rounded.Block else Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = if (alert.isChatBlocked) DangerRed else WarningAmber,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (alert.isChatBlocked) {
+                        "Fitur Obrolan Diblokir"
+                    } else {
+                        "Pesan Dihapus Otomatis (${alert.warningCount}/${SakinahConstants.MAX_CHAT_WARNINGS})"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = if (alert.isChatBlocked) DangerRed else SakinahRose
+                )
+            },
+            text = {
+                Text(
+                    text = alert.message,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                if (alert.isChatBlocked) {
+                    Button(
+                        onClick = {
+                            viewModel.dismissChatModerationAlert()
+                            contactAdminForUnblock()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                    ) {
+                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Hubungi Admin")
+                    }
+                } else {
+                    Button(
+                        onClick = viewModel::dismissChatModerationAlert,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                    ) {
+                        Text("Saya Mengerti")
+                    }
+                }
+            },
+            dismissButton = if (alert.isChatBlocked) {
+                {
+                    TextButton(onClick = viewModel::dismissChatModerationAlert) {
+                        Text("Tutup")
+                    }
+                }
+            } else {
+                null
+            }
+        )
+    }
 
     // Pop-up Saling Cocok
     state.mutualMatchPopup?.let { matchedProfile ->
@@ -530,8 +669,8 @@ fun SakinahRootScreen(
                 Button(
                     onClick = {
                         viewModel.dismissMutualMatchPopup()
-                        selectedTab = 1
-                        viewModel.openChat(matchedProfile)
+                        selectedTab = 2
+                        viewModel.openChat(matchedProfile, isMutual = true)
                     },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)

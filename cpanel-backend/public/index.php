@@ -26,14 +26,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
 }
 
 const PLAN_PRICES = [
-    'member' => ['amount' => 200000, 'label' => 'Paket Member Sakinah'],
-    'vip'    => ['amount' => 500000, 'label' => 'Paket VIP Sakinah'],
+    'member_50'  => ['amount' => 50000,  'label' => 'Paket Member 50 Rb Sakinah'],
+    'member_100' => ['amount' => 100000, 'label' => 'Paket Member 100 Rb Sakinah'],
+    'member'     => ['amount' => 200000, 'label' => 'Paket Member 200 Rb Sakinah'],
+    'vip'        => ['amount' => 500000, 'label' => 'Paket Member VIP 500 Rb Sakinah'],
 ];
 
 const TIER_RANK = [
-    'free'   => 0,
-    'member' => 1,
-    'vip'    => 2,
+    'free'       => 0,
+    'member_50'  => 1,
+    'member_100' => 2,
+    'member'     => 3,
+    'vip'        => 4,
+];
+
+const PLAN_CHAT_LIMITS = [
+    'free'       => ['max_partners' => 3,    'max_messages' => 3],
+    'member_50'  => ['max_partners' => 10,   'max_messages' => 10],
+    'member_100' => ['max_partners' => 20,   'max_messages' => 20],
+    'member'     => ['max_partners' => 30,   'max_messages' => 30],
+    'vip'        => ['max_partners' => null, 'max_messages' => null],
 ];
 
 const ALLOWED_STAGES = [
@@ -165,6 +177,9 @@ function formatProfileRow(array $row): array {
         'is_active'                  => ((int) ($row['is_active'] ?? 1)) === 1,
         'hide_full_name_until_match' => ((int) ($row['hide_full_name_until_match'] ?? 0)) === 1,
         'plan_tier'                  => (string) ($row['plan_tier'] ?? 'free'),
+        'chat_warning_count'         => (int) ($row['chat_warning_count'] ?? 0),
+        'is_chat_blocked'            => ((int) ($row['is_chat_blocked'] ?? 0)) === 1,
+        'chat_blocked_reason'        => (string) ($row['chat_blocked_reason'] ?? ''),
         'created_at'                 => toIsoUtc($row['created_at'] ?? null),
     ];
 }
@@ -353,6 +368,140 @@ function isMutualMatch(PDO $pdo, string $userA, string $userB): bool {
     );
     $stmt->execute([$userA, $userB, $userB, $userA]);
     return ((int) $stmt->fetchColumn()) === 1;
+}
+
+/**
+ * Peserta dapat memulai obrolan pada setiap pilihan yang disukainya,
+ * atau membalas pesan dari peserta lain yang telah mengirim pesan lebih dulu.
+ */
+function canChatWithPartner(PDO $pdo, string $senderId, string $partnerId): bool {
+    if (isBlockedBetween($pdo, $senderId, $partnerId)) {
+        return false;
+    }
+    $stmt = $pdo->prepare(
+        'SELECT (
+            EXISTS(SELECT 1 FROM likes WHERE from_user_id = ? AND to_user_id = ?)
+            OR
+            EXISTS(SELECT 1 FROM messages WHERE sender_id = ? AND receiver_id = ?)
+        ) AS can_chat'
+    );
+    $stmt->execute([$senderId, $partnerId, $partnerId, $senderId]);
+    return ((int) $stmt->fetchColumn()) === 1;
+}
+
+/**
+ * Mendeteksi pengiriman nomor telepon atau WhatsApp baik dalam bentuk angka,
+ * huruf/kata (Indonesia & Inggris), campuran angka+huruf, kata tanpa spasi, maupun tautan WA.
+ */
+function detectPhoneOrWaContent(string $content): bool {
+    $lower = mb_strtolower(trim($content), 'UTF-8');
+    if ($lower === '') {
+        return false;
+    }
+
+    // 1. Tautan langsung WhatsApp / telepon
+    if (preg_match('/(wa\.me\/|api\.whatsapp\.com|whatsapp\.com\/|chat\.whatsapp\.com|tel:\s*\+?\d)/iu', $lower)) {
+        return true;
+    }
+
+    // Normalisasi tanda petik di dalam kata (mis. "wa'alaikumsalam" -> "waalaikumsalam") agar tidak memicu kata kunci "wa"
+    $normalizedForKeywords = preg_replace('/(?<=[a-z])[\'’`ʼ](?=[a-z])/iu', '', $lower) ?? $lower;
+    $hasContactKeyword = (bool) preg_match(
+        '/\b(wa|w\.a|whatsapp|whatsap|wasap|watsap|whtsapp|telp|telfon|telepon|tlp|tlpn|hp|hape|nomor|nomer|no\s*hp|no\s*wa|kontak|hubungi|japri|call|chat\s*pribadi)\b/iu',
+        $normalizedForKeywords
+    ) || preg_match('/\bw\s+a\b/iu', $normalizedForKeywords);
+
+    $wordToDigit = [
+        'nol' => '0', 'kosong' => '0', 'zero' => '0',
+        'satu' => '1', 'siji' => '1', 'one' => '1', 'saatu' => '1',
+        'dua' => '2', 'loro' => '2', 'two' => '2', 'duaa' => '2',
+        'tiga' => '3', 'telu' => '3', 'three' => '3', 'tga' => '3',
+        'empat' => '4', 'papat' => '4', 'four' => '4', 'mpat' => '4',
+        'lima' => '5', 'limo' => '5', 'five' => '5', 'lma' => '5',
+        'enam' => '6', 'nem' => '6', 'six' => '6', 'nam' => '6',
+        'tujuh' => '7', 'tuju' => '7', 'pitu' => '7', 'seven' => '7',
+        'delapan' => '8', 'lapan' => '8', 'wolu' => '8', 'eight' => '8', 'dlapan' => '8',
+        'sembilan' => '9', 'songo' => '9', 'nine' => '9', 'smbln' => '9',
+        'sepuluh' => '10', 'sebelas' => '11',
+        'duabelas' => '12', 'tigabelas' => '13', 'empatbelas' => '14', 'limabelas' => '15',
+        'enambelas' => '16', 'tujuhbelas' => '17', 'delapanbelas' => '18', 'sembilanbelas' => '19',
+        'duapuluh' => '20', 'tigapuluh' => '30', 'empatpuluh' => '40', 'limapuluh' => '50',
+        'enampuluh' => '60', 'tujuhpuluh' => '70', 'delapanpuluh' => '80', 'sembilanpuluh' => '90',
+    ];
+
+    $connectors = ['dan', 'terus', 'trus', 'lalu', 'sama', 'spasi', 'strip', 'plus', 'kode', 'belas', 'puluh', 'ratus'];
+
+    // 2. Deteksi kata angka yang digabung tanpa spasi (mis. kosongdelapansatuduatigaempatlima)
+    $alphaOnly = preg_replace('/[^a-z]+/', '', $lower) ?? '';
+    $concatPattern = '/kosong|sembilan|delapan|tujuh|empat|enam|lima|tiga|satu|lapan|zero|seven|eight|nine|four|five|three|two|one|dua|nol|six/i';
+    if (preg_match_all('/(?:kosong|sembilan|delapan|tujuh|empat|enam|lima|tiga|satu|lapan|zero|seven|eight|nine|four|five|three|two|one|dua|nol|six){6,}/i', $alphaOnly)) {
+        return true;
+    }
+
+    // 3. Tokenisasi dengan memisahkan angka, huruf, dan simbol penghubung
+    $tokens = preg_split('/[\s\-\._\/\(\)\+\:\,\;\|\*\#]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+    $clusters = [];
+    $currentCluster = '';
+    $totalExtractedDigits = 0;
+
+    foreach ($tokens as $tok) {
+        $digitChunk = null;
+
+        if (preg_match('/^\d+$/', $tok)) {
+            $digitChunk = $tok;
+        } elseif (isset($wordToDigit[$tok])) {
+            $digitChunk = $wordToDigit[$tok];
+        } elseif ($tok === 'o' && $currentCluster !== '') {
+            $digitChunk = '0';
+        } elseif (preg_match('/^[0-9ol]+$/i', $tok) && preg_match('/\d/', $tok)) {
+            // Leet speak: o812 / 08l2
+            $digitChunk = strtr($tok, ['o' => '0', 'l' => '1']);
+        } elseif (preg_match('/^(?:kosong|sembilan|delapan|tujuh|empat|enam|lima|tiga|satu|lapan|dua|nol|\d)+$/i', $tok)) {
+            // Campuran tanpa spasi seperti "nol812" atau "08lima"
+            $converted = preg_replace_callback($concatPattern, static function ($m) use ($wordToDigit) {
+                return $wordToDigit[strtolower($m[0])] ?? '';
+            }, $tok);
+            if (is_string($converted) && preg_match('/^\d+$/', $converted)) {
+                $digitChunk = $converted;
+            }
+        }
+
+        if ($digitChunk !== null) {
+            $currentCluster .= $digitChunk;
+            $totalExtractedDigits += strlen($digitChunk);
+        } elseif (in_array($tok, $connectors, true) && $currentCluster !== '') {
+            // Kata penghubung singkat di tengah rangkaian nomor tidak memutus kluster
+            continue;
+        } else {
+            if ($currentCluster !== '') {
+                $clusters[] = $currentCluster;
+                $currentCluster = '';
+            }
+        }
+    }
+    if ($currentCluster !== '') {
+        $clusters[] = $currentCluster;
+    }
+
+    foreach ($clusters as $cluster) {
+        $len = strlen($cluster);
+        if ($len >= 8) {
+            return true;
+        }
+        if ($len >= 7 && (str_starts_with($cluster, '08') || str_starts_with($cluster, '628') || str_starts_with($cluster, '6208'))) {
+            return true;
+        }
+        if ($hasContactKeyword && $len >= 5) {
+            return true;
+        }
+    }
+
+    if ($hasContactKeyword && $totalExtractedDigits >= 6) {
+        return true;
+    }
+
+    return false;
 }
 
 function normalizeMidtransStatus(string $txStatus, ?string $fraudStatus = null): string {
@@ -778,35 +927,12 @@ try {
                 respondError('Profil calon sedang tidak aktif di daftar Jelajahi.', 400);
             }
 
-            // Cek apakah sudah pernah menyukai sebelumnya
+            // Cek apakah sudah pernah menyukai sebelumnya (menyukai tanpa batas untuk semua paket)
             $dupStmt = $pdo->prepare('SELECT 1 FROM likes WHERE from_user_id = ? AND to_user_id = ? LIMIT 1');
             $dupStmt->execute([$meId, $targetId]);
             $alreadyLiked = (bool) $dupStmt->fetchColumn();
 
             if (!$alreadyLiked) {
-                $tier = (string) $meRow['plan_tier'];
-                $maxLikes = match ($tier) {
-                    'free'   => 2,
-                    'member' => 5,
-                    'vip'    => null,
-                    default  => 2,
-                };
-
-                if ($maxLikes !== null) {
-                    $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM likes WHERE from_user_id = ?');
-                    $cntStmt->execute([$meId]);
-                    $likeCount = (int) $cntStmt->fetchColumn();
-
-                    if ($likeCount >= $maxLikes) {
-                        $pdo->rollBack();
-                        respondError(
-                            "QUOTA_LIKES_EXCEEDED: Kuota pilihan calon untuk paket {$tier} (maksimal {$maxLikes} calon) telah habis. Silakan upgrade paket.",
-                            403,
-                            'QUOTA_LIKES_EXCEEDED'
-                        );
-                    }
-                }
-
                 $ins = $pdo->prepare(
                     'INSERT INTO likes (id, from_user_id, to_user_id, created_at)
                      VALUES (?, ?, ?, UTC_TIMESTAMP())'
@@ -922,6 +1048,67 @@ try {
         ]);
     }
 
+    // ---- CHAT: THREADS (Daftar obrolan aktif & jumlah orang pilihan yang diajak chat) ----
+    if ($route === 'chat/threads' && $method === 'GET') {
+        $stmt = $pdo->prepare(
+            'SELECT
+                partner_id,
+                MAX(created_at) AS last_message_at
+             FROM (
+                SELECT receiver_id AS partner_id, created_at FROM messages WHERE sender_id = ?
+                UNION ALL
+                SELECT sender_id AS partner_id, created_at FROM messages WHERE receiver_id = ?
+             ) t
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM blocks b
+                 WHERE (b.blocker_id = ? AND b.blocked_id = t.partner_id)
+                    OR (b.blocker_id = t.partner_id AND b.blocked_id = ?)
+             )
+             GROUP BY partner_id
+             ORDER BY last_message_at DESC'
+        );
+        $stmt->execute([$meId, $meId, $meId, $meId]);
+        $threadRows = $stmt->fetchAll();
+
+        $usedPartnersStmt = $pdo->prepare('SELECT COUNT(DISTINCT receiver_id) FROM messages WHERE sender_id = ?');
+        $usedPartnersStmt->execute([$meId]);
+        $usedChatPartnersCount = (int) $usedPartnersStmt->fetchColumn();
+
+        $threads = [];
+        foreach ($threadRows as $tr) {
+            $pid = (string) $tr['partner_id'];
+            $profile = fetchProfileById($pdo, $pid);
+            if (!$profile) {
+                continue;
+            }
+            $lastStmt = $pdo->prepare(
+                'SELECT content, sender_id, created_at FROM messages
+                 WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+                 ORDER BY created_at DESC, id DESC LIMIT 1'
+            );
+            $lastStmt->execute([$meId, $pid, $pid, $meId]);
+            $lastRow = $lastStmt->fetch();
+
+            $sentStmt = $pdo->prepare('SELECT COUNT(*) FROM messages WHERE sender_id = ? AND receiver_id = ?');
+            $sentStmt->execute([$meId, $pid]);
+            $sentByMe = (int) $sentStmt->fetchColumn();
+
+            $threads[] = [
+                'profile'          => $profile,
+                'is_mutual'        => isMutualMatch($pdo, $meId, $pid),
+                'last_message'     => (string) ($lastRow['content'] ?? ''),
+                'last_sender_id'   => (string) ($lastRow['sender_id'] ?? ''),
+                'last_message_at'  => toIsoUtc($lastRow['created_at'] ?? ($tr['last_message_at'] ?? null)),
+                'sent_by_me_count' => $sentByMe,
+            ];
+        }
+
+        respond([
+            'used_chat_partners_count' => $usedChatPartnersCount,
+            'threads'                  => $threads,
+        ]);
+    }
+
     // ---- MESSAGES: LIST ----
     if ($route === 'messages' && $method === 'GET') {
         $partnerId = trim((string) ($_GET['partner_id'] ?? ''));
@@ -943,7 +1130,7 @@ try {
         respond($messages);
     }
 
-    // ---- MESSAGES: SEND (Enforce block, mutual match & quota) ----
+    // ---- MESSAGES: SEND (Auto-delete nomor HP/WA + 3 peringatan -> blokir chat + kuota orang & pesan) ----
     if ($route === 'messages/send' && $method === 'POST') {
         $body = readJsonBody();
         $partnerId = trim((string) ($body['partner_id'] ?? ''));
@@ -958,36 +1145,98 @@ try {
         if (isBlockedBetween($pdo, $meId, $partnerId)) {
             respondError('USER_BLOCKED: Tidak dapat mengirim pesan karena akun saling memblokir.', 403, 'USER_BLOCKED');
         }
-        if (!isMutualMatch($pdo, $meId, $partnerId)) {
-            respondError('NOT_MUTUAL_MATCH: Ruang obrolan hanya terbuka jika kedua belah pihak saling cocok.', 403, 'NOT_MUTUAL_MATCH');
+        if (!canChatWithPartner($pdo, $meId, $partnerId)) {
+            respondError('NOT_LIKED_FOR_CHAT: Sukai profil calon terlebih dahulu untuk memulai obrolan.', 403, 'NOT_LIKED_FOR_CHAT');
         }
 
         $pdo->beginTransaction();
         try {
-            $meStmt = $pdo->prepare('SELECT plan_tier FROM profiles WHERE id = ? FOR UPDATE');
+            $meStmt = $pdo->prepare('SELECT plan_tier, chat_warning_count, is_chat_blocked FROM profiles WHERE id = ? FOR UPDATE');
             $meStmt->execute([$meId]);
-            $tier = (string) ($meStmt->fetchColumn() ?: 'free');
+            $meRow = $meStmt->fetch();
 
-            $maxMessages = match ($tier) {
-                'free'   => 2,
-                'member' => 10,
-                'vip'    => null,
-                default  => 2,
-            };
+            $tier = (string) ($meRow['plan_tier'] ?? 'free');
+            $warningCount = (int) ($meRow['chat_warning_count'] ?? 0);
+            $isChatBlocked = ((int) ($meRow['is_chat_blocked'] ?? 0)) === 1;
 
-            if ($maxMessages !== null) {
-                $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM messages WHERE sender_id = ? AND receiver_id = ?');
-                $cntStmt->execute([$meId, $partnerId]);
-                $sentCount = (int) $cntStmt->fetchColumn();
+            if ($isChatBlocked) {
+                $pdo->rollBack();
+                respond([
+                    'error'              => 'Fitur obrolan Anda diblokir karena mengulangi pengiriman nomor telepon/WA setelah 3 kali peringatan. Silakan hubungi Admin Sakinah untuk membuka blokiran.',
+                    'code'               => 'CHAT_BLOCKED_BY_MODERATION',
+                    'chat_warning_count' => $warningCount,
+                    'is_chat_blocked'    => true,
+                ], 403);
+            }
 
-                if ($sentCount >= $maxMessages) {
+            // Deteksi otomatis nomor telepon / WhatsApp (angka, huruf, campuran, tautan WA)
+            if (detectPhoneOrWaContent($content)) {
+                $newWarning = $warningCount + 1;
+                if ($newWarning <= 3) {
+                    $pdo->prepare(
+                        'UPDATE profiles SET chat_warning_count = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?'
+                    )->execute([$newWarning, $meId]);
+                    $pdo->commit();
+
+                    $msg = $newWarning < 3
+                        ? "Peringatan {$newWarning}/3: Pesan Anda otomatis dihapus karena terdeteksi mengirimkan nomor telepon atau WhatsApp (angka/huruf). Mohon tetap berkomunikasi di ruang obrolan Sakinah."
+                        : "Peringatan 3/3 (Terakhir): Pesan Anda otomatis dihapus karena terdeteksi mengirimkan nomor telepon atau WhatsApp. Jika masih diulangi, fitur obrolan Anda akan diblokir dan harus menghubungi Admin untuk membukanya.";
+
+                    respond([
+                        'error'              => $msg,
+                        'code'               => 'CHAT_CONTACT_WARNING',
+                        'chat_warning_count' => $newWarning,
+                        'is_chat_blocked'    => false,
+                    ], 422);
+                } else {
+                    $reason = 'Fitur obrolan diblokir otomatis karena mengulangi pengiriman nomor telepon/WhatsApp setelah 3 kali peringatan.';
+                    $pdo->prepare(
+                        'UPDATE profiles
+                         SET chat_warning_count = ?, is_chat_blocked = 1, chat_blocked_reason = ?, updated_at = UTC_TIMESTAMP()
+                         WHERE id = ?'
+                    )->execute([$newWarning, $reason, $meId]);
+                    $pdo->commit();
+
+                    respond([
+                        'error'              => 'Pesan otomatis dihapus dan fitur obrolan Anda kini DIBLOKIR karena mengulangi pengiriman nomor telepon/WhatsApp setelah 3 kali peringatan. Silakan hubungi Admin Sakinah untuk membuka blokiran.',
+                        'code'               => 'CHAT_BLOCKED_BY_MODERATION',
+                        'chat_warning_count' => $newWarning,
+                        'is_chat_blocked'    => true,
+                    ], 403);
+                }
+            }
+
+            $limits = PLAN_CHAT_LIMITS[$tier] ?? PLAN_CHAT_LIMITS['free'];
+            $maxPartners = $limits['max_partners'];
+            $maxMessages = $limits['max_messages'];
+
+            $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM messages WHERE sender_id = ? AND receiver_id = ?');
+            $cntStmt->execute([$meId, $partnerId]);
+            $sentCount = (int) $cntStmt->fetchColumn();
+
+            // Cek batas jumlah orang pilihan yang diajak berkomunikasi jika ini pesan pertama ke calon ini
+            if ($sentCount === 0 && $maxPartners !== null) {
+                $partnerCntStmt = $pdo->prepare('SELECT COUNT(DISTINCT receiver_id) FROM messages WHERE sender_id = ?');
+                $partnerCntStmt->execute([$meId]);
+                $distinctPartners = (int) $partnerCntStmt->fetchColumn();
+
+                if ($distinctPartners >= $maxPartners) {
                     $pdo->rollBack();
                     respondError(
-                        "QUOTA_MESSAGES_EXCEEDED: Kuota pesan untuk paket {$tier} (maksimal {$maxMessages} pesan per calon) telah habis. Silakan upgrade paket.",
+                        "QUOTA_CHAT_PARTNERS_EXCEEDED: Batas berkomunikasi obrolan paket Anda (maksimal {$maxPartners} orang pilihan) telah tercapai. Silakan upgrade paket.",
                         403,
-                        'QUOTA_MESSAGES_EXCEEDED'
+                        'QUOTA_CHAT_PARTNERS_EXCEEDED'
                     );
                 }
+            }
+
+            if ($maxMessages !== null && $sentCount >= $maxMessages) {
+                $pdo->rollBack();
+                respondError(
+                    "QUOTA_MESSAGES_EXCEEDED: Kuota pembicaraan obrolan pada pilihan ini (maksimal {$maxMessages} kali chat) telah habis. Silakan upgrade paket.",
+                    403,
+                    'QUOTA_MESSAGES_EXCEEDED'
+                );
             }
 
             $msgId = generateUuidV4();
@@ -1107,7 +1356,7 @@ try {
         $body = readJsonBody();
         $targetTier = strtolower(trim((string) ($body['target_tier'] ?? '')));
         if (!isset(PLAN_PRICES[$targetTier])) {
-            respondError("Pilihan paket tidak valid. Pilih 'member' atau 'vip'.", 400);
+            respondError("Pilihan paket tidak valid. Pilih 'member_50', 'member_100', 'member', atau 'vip'.", 400);
         }
 
         $profile = fetchProfileById($pdo, $meId);
@@ -1334,7 +1583,7 @@ try {
         ]);
     }
 
-    // ---- SUPER ADMIN: KELOLA STATUS PESERTA (VERIFIKASI, PAKET, AKTIF) ----
+    // ---- SUPER ADMIN: KELOLA STATUS PESERTA (VERIFIKASI, PAKET, AKTIF, BUKA BLOKIR CHAT) ----
     if ($route === 'admin/participants/update' && $method === 'POST') {
         requireSuperAdmin($pdo, $meId);
         $body = readJsonBody();
@@ -1343,20 +1592,32 @@ try {
         $isVerified = !empty($body['is_verified']) ? 1 : 0;
         $planTier = strtolower(trim((string) ($body['plan_tier'] ?? 'free')));
         $isActive = !empty($body['is_active']) ? 1 : 0;
+        $unblockChat = !empty($body['unblock_chat']);
 
         if ($targetUserId === '') {
             respondError('ID peserta wajib diisi.', 400);
         }
-        if (!in_array($planTier, ['free', 'member', 'vip'], true)) {
+        if (!in_array($planTier, ['free', 'member_50', 'member_100', 'member', 'vip'], true)) {
             respondError('Paket keanggotaan tidak valid.', 400);
         }
 
-        $upd = $pdo->prepare(
-            'UPDATE profiles
-             SET is_verified = ?, plan_tier = ?, is_active = ?, updated_at = UTC_TIMESTAMP()
-             WHERE id = ? AND role = "user"'
-        );
-        $upd->execute([$isVerified, $planTier, $isActive, $targetUserId]);
+        if ($unblockChat) {
+            $upd = $pdo->prepare(
+                'UPDATE profiles
+                 SET is_verified = ?, plan_tier = ?, is_active = ?,
+                     is_chat_blocked = 0, chat_warning_count = 0, chat_blocked_reason = "",
+                     updated_at = UTC_TIMESTAMP()
+                 WHERE id = ? AND role = "user"'
+            );
+            $upd->execute([$isVerified, $planTier, $isActive, $targetUserId]);
+        } else {
+            $upd = $pdo->prepare(
+                'UPDATE profiles
+                 SET is_verified = ?, plan_tier = ?, is_active = ?, updated_at = UTC_TIMESTAMP()
+                 WHERE id = ? AND role = "user"'
+            );
+            $upd->execute([$isVerified, $planTier, $isActive, $targetUserId]);
+        }
 
         $updated = fetchProfileById($pdo, $targetUserId);
         if (!$updated || ($updated['role'] ?? 'user') !== 'user') {

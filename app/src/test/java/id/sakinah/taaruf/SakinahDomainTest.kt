@@ -1,23 +1,28 @@
 package id.sakinah.taaruf
 
 import id.sakinah.taaruf.data.model.BiodataMendalam
+import id.sakinah.taaruf.data.model.ChatModerationException
 import id.sakinah.taaruf.data.model.CiriKarakter
 import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.QaAgama
 import id.sakinah.taaruf.data.model.QaNikah
+import id.sakinah.taaruf.data.model.QuotaExceededException
+import id.sakinah.taaruf.data.model.QuotaKind
 import id.sakinah.taaruf.data.model.QuranDetail
 import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.data.remote.CpanelErrorEnvelope
 import id.sakinah.taaruf.data.remote.SupabaseClientProvider
 import id.sakinah.taaruf.data.repository.CpanelAdminDashboardDto
 import id.sakinah.taaruf.data.repository.CpanelAuthResponse
+import id.sakinah.taaruf.data.repository.CpanelChatInboxDto
 import id.sakinah.taaruf.data.repository.CpanelMatchSummaryDto
 import id.sakinah.taaruf.data.repository.DemoSakinahRepository
 import id.sakinah.taaruf.data.update.AppUpdateEvaluator
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.CompatibilityCalculator
+import id.sakinah.taaruf.domain.ContactInfoDetector
 import id.sakinah.taaruf.domain.CvFormatter
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Instant
@@ -115,17 +120,169 @@ class SakinahDomainTest {
 
     @Test
     fun planTierQuotas_matchSpecification() {
+        // Semua paket menyukai tanpa batas (maxLikes == null)
         assertEquals(0, PlanTier.FREE.priceRupiah)
-        assertEquals(2, PlanTier.FREE.maxLikes)
-        assertEquals(2, PlanTier.FREE.maxMessagesPerMatch)
+        assertNull(PlanTier.FREE.maxLikes)
+        assertEquals(3, PlanTier.FREE.maxChatPartners)
+        assertEquals(3, PlanTier.FREE.maxMessagesPerMatch)
 
-        assertEquals(200_000, PlanTier.MEMBER.priceRupiah)
-        assertEquals(5, PlanTier.MEMBER.maxLikes)
-        assertEquals(10, PlanTier.MEMBER.maxMessagesPerMatch)
+        assertEquals(50_000, PlanTier.MEMBER_50.priceRupiah)
+        assertNull(PlanTier.MEMBER_50.maxLikes)
+        assertEquals(10, PlanTier.MEMBER_50.maxChatPartners)
+        assertEquals(10, PlanTier.MEMBER_50.maxMessagesPerMatch)
+
+        assertEquals(100_000, PlanTier.MEMBER_100.priceRupiah)
+        assertNull(PlanTier.MEMBER_100.maxLikes)
+        assertEquals(20, PlanTier.MEMBER_100.maxChatPartners)
+        assertEquals(20, PlanTier.MEMBER_100.maxMessagesPerMatch)
+
+        assertEquals(200_000, PlanTier.MEMBER_200.priceRupiah)
+        assertNull(PlanTier.MEMBER_200.maxLikes)
+        assertEquals(30, PlanTier.MEMBER_200.maxChatPartners)
+        assertEquals(30, PlanTier.MEMBER_200.maxMessagesPerMatch)
 
         assertEquals(500_000, PlanTier.VIP.priceRupiah)
         assertNull(PlanTier.VIP.maxLikes)
+        assertNull(PlanTier.VIP.maxChatPartners)
         assertNull(PlanTier.VIP.maxMessagesPerMatch)
+
+        assertEquals(PlanTier.MEMBER_50, PlanTier.fromDb("member_50"))
+        assertEquals(PlanTier.MEMBER_100, PlanTier.fromDb("member_100"))
+        assertEquals(PlanTier.MEMBER_200, PlanTier.fromDb("member"))
+        assertEquals(PlanTier.MEMBER_200, PlanTier.fromDb("member_200"))
+        assertEquals(PlanTier.VIP, PlanTier.fromDb("vip"))
+    }
+
+    @Test
+    fun contactInfoDetector_detectsPhoneAndWaInDigitsAndWordsWithoutFalsePositives() {
+        // Harus terdeteksi (angka, simbol, huruf, campuran, tautan WA, leet)
+        val shouldDetect = listOf(
+            "Hubungi saya di 081234567890",
+            "Ini nomor saya +62 812-3456-789",
+            "kosong delapan satu dua tiga empat lima enam tujuh delapan",
+            "nol delapan dua belas tiga empat lima enam tujuh",
+            "WA ku kosongdelapansatuduatigaempatlima",
+            "nol delapan 12 tiga empat 56 tujuh delapan",
+            "chat wa saya ke nol delapan 12345",
+            "o8l2 3456 7890",
+            "Klik wa.me/628123456789 ya",
+            "https://api.whatsapp.com/send?phone=628129998887"
+        )
+        shouldDetect.forEach { sample ->
+            assertTrue("Seharusnya terdeteksi sebagai nomor HP/WA: $sample", ContactInfoDetector.detect(sample).detected)
+        }
+
+        // Tidak boleh salah deteksi pada percakapan ta'aruf Islami yang wajar
+        val shouldAllow = listOf(
+            "Assalamu'alaikum warahmatullahi wabarakatuh, semoga sehat selalu.",
+            "Wa'alaikumsalam warahmatullahi wabarakatuh, saya lulusan 2021 dan usia 25 tahun.",
+            "Alhamdulillah hafalan saya dua juz, rutin tilawah jam 05.30 pagi.",
+            "Saya anak kedua dari lima bersaudara, berdomisili di Bandung sejak 2019.",
+            "InsyaAllah target menikah 6 sampai 12 bulan ke depan setelah musyawarah keluarga."
+        )
+        shouldAllow.forEach { sample ->
+            assertFalse("Tidak seharusnya ditandai sebagai nomor HP/WA: $sample", ContactInfoDetector.detect(sample).detected)
+        }
+    }
+
+    @Test
+    fun demoChatFlow_enforcesUnlimitedLikes_freeChatQuotas_andThreeStrikeModerationWithAdminUnblock() = runBlocking {
+        val repo = DemoSakinahRepository()
+        repo.signInDemoAccount("ikhwan")
+
+        // 1. Menyukai seluruh calon yang ada (4 calon + 1 yang sudah cocok = 5 calon) harus berhasil tanpa batas
+        val candidates = repo.fetchExploreCandidates()
+        assertTrue(candidates.size >= 4)
+        candidates.forEach { candidate ->
+            repo.likeProfile(candidate)
+        }
+        assertTrue(repo.getOutgoingLikeCount() >= 5)
+
+        // 2. Paket Gratis: maks 3x chat per pilihan yang disukai
+        val matches = repo.fetchMatches()
+        assertTrue(matches.size >= 4)
+        val partner1 = matches[0].profile.id
+        val partner2 = matches[1].profile.id
+        val partner3 = matches[2].profile.id
+        val partner4 = matches[3].profile.id
+
+        repo.sendMessage(partner1, "Assalamu'alaikum, perkenalkan saya Ahmad.")
+        repo.sendMessage(partner1, "Bagaimana kesibukan harian ukhti saat ini?")
+        repo.sendMessage(partner1, "Semoga Allah mudahkan ikhtiar ta'aruf kita.")
+
+        // Pesan ke-4 pada partner1 harus terkena batas 3x chat/pilihan
+        try {
+            repo.sendMessage(partner1, "Pesan keempat seharusnya ditolak.")
+            fail("Seharusnya melempar QuotaExceededException(MESSAGES)")
+        } catch (e: QuotaExceededException) {
+            assertEquals(QuotaKind.MESSAGES, e.kind)
+        }
+
+        // 3. Paket Gratis: maks 3 orang pilihan untuk berkomunikasi chat
+        repo.sendMessage(partner2, "Assalamu'alaikum, salam kenal.")
+        repo.sendMessage(partner3, "Assalamu'alaikum, mohon izin berkenalan.")
+
+        val inbox = repo.fetchChatInbox()
+        assertEquals(3, inbox.usedChatPartnersCount)
+
+        // Orang ke-4 harus terkena batas 3 orang pilihan
+        try {
+            repo.sendMessage(partner4, "Assalamu'alaikum, ini orang keempat.")
+            fail("Seharusnya melempar QuotaExceededException(CHAT_PARTNERS)")
+        } catch (e: QuotaExceededException) {
+            assertEquals(QuotaKind.CHAT_PARTNERS, e.kind)
+        }
+
+        // 4. Auto-delete nomor HP/WA (angka maupun huruf) + 3 peringatan -> ke-4 diblokir
+        repo.signInDemoAccount("akhwat")
+        val akhwatPartner = repo.fetchMatches().first().profile.id
+        val initialCount = repo.fetchMessages(akhwatPartner).size
+
+        val violatingMessages = listOf(
+            "Ini nomor WA saya 0812-3456-7890",
+            "Catat ya kosong delapan satu dua tiga empat lima enam tujuh",
+            "Hubungi nol delapan 12 tiga empat 56 tujuh delapan",
+            "Klik wa.me/6281234567890 ya"
+        )
+        violatingMessages.forEachIndexed { index, badMsg ->
+            try {
+                repo.sendMessage(akhwatPartner, badMsg)
+                fail("Pesan pelanggaran ke-${index + 1} harus otomatis dihapus & ditolak")
+            } catch (e: ChatModerationException) {
+                assertEquals(index + 1, e.warningCount)
+                assertEquals(index == 3, e.isChatBlocked)
+            }
+        }
+        // Pastikan tidak satu pun pesan pelanggaran tersimpan di riwayat chat (auto-deleted)
+        assertEquals(initialCount, repo.fetchMessages(akhwatPartner).size)
+        assertTrue(repo.getCurrentProfile()!!.isChatBlocked)
+
+        // Pesan biasa pun kini terblokir sampai Admin membuka blokiran
+        try {
+            repo.sendMessage(akhwatPartner, "Assalamu'alaikum, apakah pesan biasa bisa masuk?")
+            fail("Akun yang obrolannya diblokir tidak boleh mengirim pesan")
+        } catch (e: ChatModerationException) {
+            assertTrue(e.isChatBlocked)
+        }
+
+        // 5. Super Admin membuka blokiran chat peserta
+        val blockedUserId = repo.getCurrentProfile()!!.id
+        repo.signIn("admin@sakinah.id", "admin123")
+        val unblocked = repo.adminUpdateParticipant(
+            userId = blockedUserId,
+            isVerified = true,
+            planTier = PlanTier.MEMBER_50,
+            isActive = true,
+            unblockChat = true
+        )
+        assertFalse(unblocked.isChatBlocked)
+        assertEquals(0, unblocked.chatWarningCount)
+        assertEquals(PlanTier.MEMBER_50, unblocked.planEnum)
+
+        // Peserta kini bisa mengirim pesan sopan kembali
+        repo.signInDemoAccount("akhwat")
+        val sent = repo.sendMessage(akhwatPartner, "Alhamdulillah obrolan sudah dibuka kembali oleh Admin.")
+        assertEquals("Alhamdulillah obrolan sudah dibuka kembali oleh Admin.", sent.content)
     }
 
     @Test
@@ -153,7 +310,7 @@ class SakinahDomainTest {
     }
 
     @Test
-    fun cpanelApiJson_deserializesAuthMatchAndErrorEnvelopes() {
+    fun cpanelApiJson_deserializesAuthMatchChatInboxAndErrorEnvelopes() {
         val json = SupabaseClientProvider.json
 
         val authJson = """
@@ -178,7 +335,10 @@ class SakinahDomainTest {
                 "is_verified": false,
                 "is_active": true,
                 "hide_full_name_until_match": true,
-                "plan_tier": "free",
+                "plan_tier": "member_100",
+                "chat_warning_count": 2,
+                "is_chat_blocked": false,
+                "chat_blocked_reason": "",
                 "created_at": "2026-12-22T04:04:30Z"
               }
             }
@@ -187,6 +347,9 @@ class SakinahDomainTest {
         val auth = json.decodeFromString<CpanelAuthResponse>(authJson)
         assertEquals("abc123token", auth.token)
         assertEquals("Ahmad Fauzan", auth.profile.name)
+        assertEquals(PlanTier.MEMBER_100, auth.profile.planEnum)
+        assertEquals(2, auth.profile.chatWarningCount)
+        assertFalse(auth.profile.isChatBlocked)
         assertEquals("172", auth.profile.ciriKarakter.tinggiCm)
         assertTrue(auth.profile.hideFullNameUntilMatch)
         assertEquals("A. F.", auth.profile.displayName(isMutualMatch = false))
@@ -233,10 +396,39 @@ class SakinahDomainTest {
         assertTrue(matches.first().isMutual)
         assertEquals("Tukar CV", matches.first().note?.stage)
 
+        val chatInboxJson = """
+            {
+              "used_chat_partners_count": 2,
+              "threads": [
+                {
+                  "profile": {
+                    "id": "e0f0ecbc-1c12-4416-b9d3-23c68c02fa04",
+                    "name": "Aisyah",
+                    "gender": "akhwat",
+                    "age": 25,
+                    "city": "Bandung",
+                    "plan_tier": "free"
+                  },
+                  "is_mutual": false,
+                  "last_message": "Assalamu'alaikum",
+                  "last_sender_id": "a983ee44-37c6-496b-9d19-9eb66e197462",
+                  "last_message_at": "2026-12-22T04:12:00Z",
+                  "sent_by_me_count": 1
+                }
+              ]
+            }
+        """.trimIndent()
+        val inbox = json.decodeFromString<CpanelChatInboxDto>(chatInboxJson).toDomain()
+        assertEquals(2, inbox.usedChatPartnersCount)
+        assertEquals(1, inbox.threads.size)
+        assertEquals(1, inbox.threads.first().sentByMeCount)
+
         val err = json.decodeFromString<CpanelErrorEnvelope>(
-            """{"error":"QUOTA_MESSAGES_EXCEEDED: Kuota pesan habis.","code":"QUOTA_MESSAGES_EXCEEDED"}"""
+            """{"error":"Peringatan 2/3","code":"CHAT_CONTACT_WARNING","chat_warning_count":2,"is_chat_blocked":false}"""
         )
-        assertEquals("QUOTA_MESSAGES_EXCEEDED", err.code)
+        assertEquals("CHAT_CONTACT_WARNING", err.code)
+        assertEquals(2, err.chatWarningCount)
+        assertEquals(false, err.isChatBlocked)
     }
 
     @Test
@@ -260,11 +452,11 @@ class SakinahDomainTest {
         val updated = repo.adminUpdateParticipant(
             userId = unverifiedTarget.id,
             isVerified = true,
-            planTier = PlanTier.MEMBER,
+            planTier = PlanTier.MEMBER_200,
             isActive = false
         )
         assertTrue(updated.isVerified)
-        assertEquals(PlanTier.MEMBER, updated.planEnum)
+        assertEquals(PlanTier.MEMBER_200, updated.planEnum)
         assertFalse(updated.isActive)
 
         // Peserta biasa tidak boleh mengakses dashboard Super Admin & tidak melihat Super Admin di Explore
@@ -304,6 +496,9 @@ class SakinahDomainTest {
                   "is_active": true,
                   "hide_full_name_until_match": false,
                   "plan_tier": "member",
+                  "chat_warning_count": 4,
+                  "is_chat_blocked": true,
+                  "chat_blocked_reason": "Mengulangi pengiriman nomor WA",
                   "created_at": "2026-12-22T04:04:30Z"
                 }
               ],
@@ -345,6 +540,8 @@ class SakinahDomainTest {
 
         val dashboard = json.decodeFromString<CpanelAdminDashboardDto>(raw).toDomain()
         assertEquals(1, dashboard.participants.size)
+        assertTrue(dashboard.participants.first().isChatBlocked)
+        assertEquals(4, dashboard.participants.first().chatWarningCount)
         assertEquals("nadia@contoh.id", dashboard.participantEmails["u-1"])
         assertEquals(1, dashboard.reports.size)
         assertEquals("Ahmad", dashboard.reports.first().reporterName)

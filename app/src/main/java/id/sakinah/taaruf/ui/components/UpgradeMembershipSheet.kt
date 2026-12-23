@@ -134,14 +134,14 @@ fun UpgradeMembershipBottomSheet(
                 }
             }
 
-            // 3 Paket Keanggotaan
+            // 5 Paket Keanggotaan Sakinah (Suka tanpa batas di semua paket)
             PlanTierCard(
                 plan = PlanTier.FREE,
                 currentPlan = currentPlan,
                 perks = listOf(
-                    "Maksimal 2 kali pilihan calon pasangan",
-                    "Maksimal 2 pesan obrolan per calon",
-                    "Akses penuh filter kota, usia & biodata"
+                    "Menyukai calon pasangan tanpa batas",
+                    "3 kali pembicaraan chat di setiap pilihan yang disukai",
+                    "Berkomunikasi obrolan maksimal 3 orang pilihan"
                 ),
                 highlightLabel = null,
                 isProcessing = isProcessing,
@@ -149,27 +149,53 @@ fun UpgradeMembershipBottomSheet(
             )
 
             PlanTierCard(
-                plan = PlanTier.MEMBER,
+                plan = PlanTier.MEMBER_50,
                 currentPlan = currentPlan,
                 perks = listOf(
-                    "Hingga 5 kali pilihan calon pasangan",
-                    "Hingga 10 pesan obrolan per calon",
-                    "Mendukung pembayaran QRIS & Virtual Account"
+                    "Menyukai calon pasangan tanpa batas",
+                    "10 kali pembicaraan chat di setiap pilihan yang disukai",
+                    "Berkomunikasi obrolan maksimal 10 orang pilihan"
+                ),
+                highlightLabel = "Hemat",
+                isProcessing = isProcessing,
+                onPayClick = { onSelectPlanToPay(PlanTier.MEMBER_50) }
+            )
+
+            PlanTierCard(
+                plan = PlanTier.MEMBER_100,
+                currentPlan = currentPlan,
+                perks = listOf(
+                    "Menyukai calon pasangan tanpa batas",
+                    "20 kali pembicaraan chat di setiap pilihan yang disukai",
+                    "Berkomunikasi obrolan maksimal 20 orang pilihan"
                 ),
                 highlightLabel = "Populer",
                 isProcessing = isProcessing,
-                onPayClick = { onSelectPlanToPay(PlanTier.MEMBER) }
+                onPayClick = { onSelectPlanToPay(PlanTier.MEMBER_100) }
+            )
+
+            PlanTierCard(
+                plan = PlanTier.MEMBER_200,
+                currentPlan = currentPlan,
+                perks = listOf(
+                    "Menyukai calon pasangan tanpa batas",
+                    "30 kali pembicaraan chat di setiap pilihan yang disukai",
+                    "Berkomunikasi obrolan maksimal 30 orang pilihan"
+                ),
+                highlightLabel = "Leluasa",
+                isProcessing = isProcessing,
+                onPayClick = { onSelectPlanToPay(PlanTier.MEMBER_200) }
             )
 
             PlanTierCard(
                 plan = PlanTier.VIP,
                 currentPlan = currentPlan,
                 perks = listOf(
-                    "Bebas memilih calon pasangan tanpa batas",
-                    "Bebas mengobrol di ruang ta'aruf tanpa batas",
-                    "Prioritas ikhtiar penuh untuk kesiapan menuju akad"
+                    "Menyukai calon pasangan tanpa batas",
+                    "Bebas pembicaraan chat di setiap pilihan yang disukai",
+                    "Bebas berkomunikasi obrolan tanpa batas orang pilihan"
                 ),
-                highlightLabel = "Rekomendasi",
+                highlightLabel = "Bebas Tanpa Batas",
                 isProcessing = isProcessing,
                 onPayClick = { onSelectPlanToPay(PlanTier.VIP) }
             )

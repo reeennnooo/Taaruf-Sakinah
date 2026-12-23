@@ -30,15 +30,27 @@ create table if not exists public.profiles (
     is_verified boolean not null default false,
     is_active boolean not null default true,
     hide_full_name_until_match boolean not null default false,
-    plan_tier text not null default 'free' check (plan_tier in ('free', 'member', 'vip')),
+    plan_tier text not null default 'free' check (plan_tier in ('free', 'member_50', 'member_100', 'member', 'vip')),
+    chat_warning_count integer not null default 0 check (chat_warning_count >= 0),
+    is_chat_blocked boolean not null default false,
+    chat_blocked_reason text not null default '',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
 
--- Pastikan kolom role tersedia bila tabel sudah dibuat sebelumnya
+-- Pastikan kolom role & moderasi chat tersedia bila tabel sudah dibuat sebelumnya
 alter table public.profiles
     add column if not exists role text not null default 'user'
     check (role in ('user', 'super_admin'));
+
+alter table public.profiles
+    add column if not exists chat_warning_count integer not null default 0;
+
+alter table public.profiles
+    add column if not exists is_chat_blocked boolean not null default false;
+
+alter table public.profiles
+    add column if not exists chat_blocked_reason text not null default '';
 
 create table if not exists public.likes (
     id uuid primary key default gen_random_uuid(),
@@ -102,7 +114,7 @@ create table if not exists public.payment_orders (
     id uuid primary key default gen_random_uuid(),
     order_id text not null unique,
     user_id uuid not null references public.profiles(id) on delete cascade,
-    target_tier text not null check (target_tier in ('member', 'vip')),
+    target_tier text not null check (target_tier in ('member_50', 'member_100', 'member', 'vip')),
     amount integer not null check (amount > 0),
     status text not null default 'pending' check (
         status in ('pending', 'settlement', 'capture', 'deny', 'cancel', 'expire', 'failure')
@@ -195,6 +207,83 @@ as $$
     and not public.is_blocked_between(user_a, user_b);
 $$;
 
+create or replace function public.can_chat_with(p_sender uuid, p_receiver uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+    select (
+        exists (
+            select 1 from public.likes l
+            where l.from_user_id = p_sender and l.to_user_id = p_receiver
+        )
+        or exists (
+            select 1 from public.messages m
+            where m.sender_id = p_receiver and m.receiver_id = p_sender
+        )
+    )
+    and not public.is_blocked_between(p_sender, p_receiver);
+$$;
+
+-- RPC: mencatat pelanggaran pengiriman nomor telepon/WA (auto-delete).
+-- Peringatan 1..3 dicatat; pengulangan ke-4 memblokir fitur obrolan sampai Admin membuka blokir.
+create or replace function public.record_chat_contact_violation(
+    p_reason text default ''
+)
+returns table (
+    chat_warning_count integer,
+    is_chat_blocked boolean
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_uid uuid := auth.uid();
+    v_curr integer := 0;
+    v_next integer := 0;
+    v_blocked boolean := false;
+    v_reason text := 'Fitur obrolan diblokir otomatis karena mengulangi pengiriman nomor telepon/WhatsApp setelah 3 kali peringatan.';
+begin
+    if v_uid is null then
+        raise exception 'Sesi login tidak valid.';
+    end if;
+
+    select p.chat_warning_count, p.is_chat_blocked
+    into v_curr, v_blocked
+    from public.profiles p
+    where p.id = v_uid
+    for update;
+
+    if v_blocked then
+        return query select v_curr, true;
+        return;
+    end if;
+
+    v_next := coalesce(v_curr, 0) + 1;
+    if v_next > 3 then
+        v_blocked := true;
+        update public.profiles
+        set
+            chat_warning_count = v_next,
+            is_chat_blocked = true,
+            chat_blocked_reason = coalesce(nullif(trim(p_reason), ''), v_reason),
+            updated_at = now()
+        where id = v_uid;
+    else
+        update public.profiles
+        set
+            chat_warning_count = v_next,
+            updated_at = now()
+        where id = v_uid;
+    end if;
+
+    return query select v_next, v_blocked;
+end;
+$$;
+
 create or replace function public.touch_last_active()
 returns timestamptz
 language plpgsql
@@ -268,12 +357,13 @@ begin
 end;
 $$;
 
--- RPC khusus Super Admin: memperbarui verifikasi, paket, dan status aktif peserta
+-- RPC khusus Super Admin: memperbarui verifikasi, paket, status aktif, & buka blokir chat peserta
 create or replace function public.admin_update_participant(
     p_user_id uuid,
     p_is_verified boolean,
     p_plan_tier text,
-    p_is_active boolean
+    p_is_active boolean,
+    p_unblock_chat boolean default false
 )
 returns public.profiles
 language plpgsql
@@ -288,7 +378,7 @@ begin
             using errcode = '42501';
     end if;
 
-    if p_plan_tier not in ('free', 'member', 'vip') then
+    if p_plan_tier not in ('free', 'member_50', 'member_100', 'member', 'vip') then
         raise exception 'Paket keanggotaan tidak valid: %', p_plan_tier;
     end if;
 
@@ -297,6 +387,9 @@ begin
         is_verified = p_is_verified,
         plan_tier = p_plan_tier,
         is_active = p_is_active,
+        is_chat_blocked = case when p_unblock_chat then false else is_chat_blocked end,
+        chat_warning_count = case when p_unblock_chat then 0 else chat_warning_count end,
+        chat_blocked_reason = case when p_unblock_chat then '' else chat_blocked_reason end,
         updated_at = now()
     where id = p_user_id
       and role = 'user'
@@ -337,10 +430,12 @@ end;
 $$;
 
 grant execute on function public.is_super_admin() to authenticated;
+grant execute on function public.can_chat_with(uuid, uuid) to authenticated;
+grant execute on function public.record_chat_contact_violation(text) to authenticated;
 grant execute on function public.touch_last_active() to authenticated;
 grant execute on function public.get_my_blocked_users() to authenticated;
 grant execute on function public.admin_get_participant_emails() to authenticated;
-grant execute on function public.admin_update_participant(uuid, boolean, text, boolean) to authenticated;
+grant execute on function public.admin_update_participant(uuid, boolean, text, boolean, boolean) to authenticated;
 grant execute on function public.admin_resolve_report(uuid, text) to authenticated;
 
 -- -----------------------------------------------------------------------------
@@ -364,12 +459,15 @@ as $$
 declare
     v_role text := coalesce(current_setting('role', true), '');
 begin
-    -- Hanya service_role / fungsi security definer server yang boleh mengubah role, plan_tier, & is_verified
+    -- Hanya service_role / fungsi security definer server yang boleh mengubah role, plan_tier, is_verified, & moderasi chat
     if v_role <> 'service_role' and current_user not in ('postgres', 'supabase_admin') then
         if tg_op = 'INSERT' then
             new.role := 'user';
             new.plan_tier := 'free';
             new.is_verified := false;
+            new.chat_warning_count := 0;
+            new.is_chat_blocked := false;
+            new.chat_blocked_reason := '';
         elsif tg_op = 'UPDATE' then
             if new.role is distinct from old.role then
                 raise exception 'Perubahan peran akun hanya dapat dilakukan melalui administrator database.'
@@ -381,6 +479,12 @@ begin
             end if;
             if new.is_verified is distinct from old.is_verified then
                 raise exception 'Status terverifikasi hanya dapat diubah oleh tim verifikasi Sakinah.'
+                    using errcode = '42501';
+            end if;
+            if new.chat_warning_count is distinct from old.chat_warning_count
+                or new.is_chat_blocked is distinct from old.is_chat_blocked
+                or new.chat_blocked_reason is distinct from old.chat_blocked_reason then
+                raise exception 'Status moderasi obrolan hanya dapat diubah oleh sistem server atau Admin Sakinah.'
                     using errcode = '42501';
             end if;
         end if;
@@ -405,13 +509,10 @@ set search_path = public
 as $$
 declare
     v_from_gender text;
-    v_from_tier text;
     v_from_role text;
     v_to_gender text;
     v_to_active boolean;
     v_to_role text;
-    v_like_count integer;
-    v_max_likes integer;
 begin
     if new.from_user_id = new.to_user_id then
         raise exception 'Anda tidak dapat menyukai profil sendiri.';
@@ -422,7 +523,7 @@ begin
             using errcode = '42501';
     end if;
 
-    select gender, plan_tier, role into v_from_gender, v_from_tier, v_from_role
+    select gender, role into v_from_gender, v_from_role
     from public.profiles
     where id = new.from_user_id;
 
@@ -446,25 +547,7 @@ begin
         raise exception 'Profil calon sedang tidak aktif di daftar Jelajahi.';
     end if;
 
-    v_max_likes := case v_from_tier
-        when 'free' then 2
-        when 'member' then 5
-        when 'vip' then null
-        else 2
-    end;
-
-    if v_max_likes is not null then
-        select count(*) into v_like_count
-        from public.likes
-        where from_user_id = new.from_user_id;
-
-        if v_like_count >= v_max_likes then
-            raise exception 'QUOTA_LIKES_EXCEEDED: Kuota pilihan calon untuk paket % (maksimal % calon) telah habis. Silakan upgrade paket.',
-                v_from_tier, v_max_likes
-                using errcode = 'P0001';
-        end if;
-    end if;
-
+    -- Menyukai calon tanpa batas untuk seluruh paket (Gratis s/d VIP 500 Rb)
     return new;
 end;
 $$;
@@ -483,7 +566,10 @@ set search_path = public
 as $$
 declare
     v_sender_tier text;
+    v_is_chat_blocked boolean;
     v_sent_count integer;
+    v_distinct_partners integer;
+    v_max_partners integer;
     v_max_messages integer;
 begin
     if new.sender_id = new.receiver_id then
@@ -495,33 +581,60 @@ begin
             using errcode = '42501';
     end if;
 
-    if not public.is_mutual_match(new.sender_id, new.receiver_id) then
-        raise exception 'NOT_MUTUAL_MATCH: Ruang obrolan hanya terbuka jika kedua belah pihak saling cocok.'
+    if not public.can_chat_with(new.sender_id, new.receiver_id) then
+        raise exception 'NOT_LIKED_FOR_CHAT: Sukai profil calon terlebih dahulu untuk memulai obrolan.'
             using errcode = '42501';
     end if;
 
-    select plan_tier into v_sender_tier
+    select plan_tier, is_chat_blocked
+    into v_sender_tier, v_is_chat_blocked
     from public.profiles
     where id = new.sender_id;
 
-    v_max_messages := case v_sender_tier
-        when 'free' then 2
-        when 'member' then 10
+    if coalesce(v_is_chat_blocked, false) then
+        raise exception 'CHAT_BLOCKED_BY_MODERATION: Fitur obrolan Anda diblokir karena pelanggaran pengiriman nomor telepon/WA. Silakan hubungi Admin Sakinah untuk membuka blokiran.'
+            using errcode = '42501';
+    end if;
+
+    v_max_partners := case v_sender_tier
+        when 'free' then 3
+        when 'member_50' then 10
+        when 'member_100' then 20
+        when 'member' then 30
         when 'vip' then null
-        else 2
+        else 3
     end;
 
-    if v_max_messages is not null then
-        select count(*) into v_sent_count
-        from public.messages
-        where sender_id = new.sender_id
-          and receiver_id = new.receiver_id;
+    v_max_messages := case v_sender_tier
+        when 'free' then 3
+        when 'member_50' then 10
+        when 'member_100' then 20
+        when 'member' then 30
+        when 'vip' then null
+        else 3
+    end;
 
-        if v_sent_count >= v_max_messages then
-            raise exception 'QUOTA_MESSAGES_EXCEEDED: Kuota pesan untuk paket % (maksimal % pesan per calon) telah habis. Silakan upgrade paket.',
-                v_sender_tier, v_max_messages
+    select count(*) into v_sent_count
+    from public.messages
+    where sender_id = new.sender_id
+      and receiver_id = new.receiver_id;
+
+    if v_sent_count = 0 and v_max_partners is not null then
+        select count(distinct receiver_id) into v_distinct_partners
+        from public.messages
+        where sender_id = new.sender_id;
+
+        if v_distinct_partners >= v_max_partners then
+            raise exception 'QUOTA_CHAT_PARTNERS_EXCEEDED: Batas berkomunikasi obrolan paket % (maksimal % orang pilihan) telah tercapai. Silakan upgrade paket.',
+                v_sender_tier, v_max_partners
                 using errcode = 'P0001';
         end if;
+    end if;
+
+    if v_max_messages is not null and v_sent_count >= v_max_messages then
+        raise exception 'QUOTA_MESSAGES_EXCEEDED: Kuota pembicaraan obrolan paket % (maksimal % kali chat per pilihan) telah habis. Silakan upgrade paket.',
+            v_sender_tier, v_max_messages
+            using errcode = 'P0001';
     end if;
 
     return new;
@@ -575,6 +688,11 @@ create policy "profiles_select_visible"
                 or exists (
                     select 1 from public.likes l
                     where l.from_user_id = auth.uid() and l.to_user_id = public.profiles.id
+                )
+                or exists (
+                    select 1 from public.messages m
+                    where (m.sender_id = auth.uid() and m.receiver_id = public.profiles.id)
+                       or (m.sender_id = public.profiles.id and m.receiver_id = auth.uid())
                 )
             )
         )
@@ -632,12 +750,13 @@ create policy "messages_select_own_unblocked"
     );
 
 drop policy if exists "messages_insert_mutual_unblocked" on public.messages;
-create policy "messages_insert_mutual_unblocked"
+drop policy if exists "messages_insert_allowed_unblocked" on public.messages;
+create policy "messages_insert_allowed_unblocked"
     on public.messages for insert
     to authenticated
     with check (
         sender_id = auth.uid()
-        and public.is_mutual_match(sender_id, receiver_id)
+        and public.can_chat_with(sender_id, receiver_id)
         and not public.is_blocked_between(sender_id, receiver_id)
     );
 

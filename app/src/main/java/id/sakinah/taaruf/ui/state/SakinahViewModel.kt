@@ -7,6 +7,8 @@ import id.sakinah.taaruf.BuildConfig
 import id.sakinah.taaruf.data.model.AdminPaymentItem
 import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.ChatInboxData
+import id.sakinah.taaruf.data.model.ChatModerationException
 import id.sakinah.taaruf.data.model.ExploreSortOption
 import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.MatchSummary
@@ -35,6 +37,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class ChatModerationAlert(
+    val warningCount: Int,
+    val isChatBlocked: Boolean,
+    val message: String
+)
+
 data class SakinahUiState(
     val isInitializing: Boolean = true,
     val isDemoMode: Boolean = false,
@@ -58,11 +66,15 @@ data class SakinahUiState(
     val isMatchesLoading: Boolean = false,
     val matches: List<MatchSummary> = emptyList(),
 
-    // Ruang Obrolan Real-Time
+    // Daftar Obrolan & Ruang Obrolan Real-Time
+    val isChatInboxLoading: Boolean = false,
+    val chatInbox: ChatInboxData = ChatInboxData(),
     val activeChatPartner: Profile? = null,
+    val activeChatIsMutual: Boolean = false,
     val chatMessages: List<MessageRecord> = emptyList(),
     val isChatLoading: Boolean = false,
     val isSendingMessage: Boolean = false,
+    val chatModerationAlert: ChatModerationAlert? = null,
 
     // Profil Saya & Moderasi
     val isSavingProfile: Boolean = false,
@@ -153,13 +165,16 @@ data class SakinahUiState(
                     participant.city.equals(adminCityFilter, ignoreCase = true)
                 val matchesPlan = when (adminPlanFilter) {
                     "Gratis" -> participant.planEnum == PlanTier.FREE
-                    "Member" -> participant.planEnum == PlanTier.MEMBER
-                    "VIP" -> participant.planEnum == PlanTier.VIP
+                    "Member 50 Rb" -> participant.planEnum == PlanTier.MEMBER_50
+                    "Member 100 Rb" -> participant.planEnum == PlanTier.MEMBER_100
+                    "Member 200 Rb" -> participant.planEnum == PlanTier.MEMBER_200
+                    "VIP 500 Rb" -> participant.planEnum == PlanTier.VIP
                     else -> true
                 }
                 val matchesVerified = when (adminVerifiedFilter) {
                     "Terverifikasi" -> participant.isVerified
                     "Belum Verifikasi" -> !participant.isVerified
+                    "Chat Diblokir" -> participant.isChatBlocked
                     else -> true
                 }
                 val email = adminParticipantEmails[participant.id].orEmpty().lowercase()
@@ -414,8 +429,36 @@ class SakinahViewModel(
         } else {
             refreshExplore()
             refreshMatches()
+            refreshChatInbox()
             refreshBlockedUsers()
             refreshPaymentOrders()
+        }
+    }
+
+    fun refreshChatInbox() {
+        if (_uiState.value.currentUser?.isSuperAdmin == true) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isChatInboxLoading = true) }
+            runCatching {
+                val me = repository.getCurrentProfile()
+                val inbox = repository.fetchChatInbox()
+                me to inbox
+            }.onSuccess { (me, inbox) ->
+                _uiState.update {
+                    it.copy(
+                        currentUser = me ?: it.currentUser,
+                        chatInbox = inbox,
+                        isChatInboxLoading = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isChatInboxLoading = false,
+                        snackbarMessage = friendlyError(err, "Gagal memuat daftar obrolan.")
+                    )
+                }
+            }
         }
     }
 
@@ -562,11 +605,12 @@ class SakinahViewModel(
                             outgoingLikeCount = state.outgoingLikeCount + 1,
                             mutualMatchPopup = if (result.isMutualMatch) profile else null,
                             snackbarMessage = if (!result.isMutualMatch) {
-                                "Pilihan Anda untuk ${profile.displayName(false)} telah dikirim. Menunggu balasan."
+                                "Anda menyukai ${profile.displayName(false)}. Anda sudah bisa memulai obrolan di tab Chat atau Cocok."
                             } else null
                         )
                     }
                     refreshMatches()
+                    refreshChatInbox()
                 }
                 .onFailure { err ->
                     if (err is QuotaExceededException) {
@@ -605,6 +649,7 @@ class SakinahViewModel(
                     }
                     refreshExplore()
                     refreshMatches()
+                    refreshChatInbox()
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -642,37 +687,42 @@ class SakinahViewModel(
         }
     }
 
-    fun openChat(partner: Profile) {
-        val isMutual = _uiState.value.mutualMatches.any { it.profile.id == partner.id }
-        if (!isMutual) {
-            _uiState.update {
-                it.copy(snackbarMessage = "Ruang obrolan hanya terbuka jika kedua belah pihak saling cocok.")
-            }
-            return
-        }
+    fun openChat(partner: Profile, isMutual: Boolean? = null) {
+        val resolvedMutual = isMutual ?: _uiState.value.mutualMatches.any { it.profile.id == partner.id }
 
         chatObserverJob?.cancel()
         _uiState.update {
             it.copy(
                 activeChatPartner = partner,
+                activeChatIsMutual = resolvedMutual,
                 chatMessages = emptyList(),
                 isChatLoading = true
             )
         }
 
         viewModelScope.launch {
-            runCatching { repository.fetchMessages(partner.id) }
-                .onSuccess { initial ->
-                    _uiState.update { it.copy(chatMessages = initial, isChatLoading = false) }
+            runCatching {
+                val me = repository.getCurrentProfile()
+                val initial = repository.fetchMessages(partner.id)
+                val inbox = runCatching { repository.fetchChatInbox() }.getOrNull()
+                Triple(me, initial, inbox)
+            }.onSuccess { (me, initial, inbox) ->
+                _uiState.update { state ->
+                    state.copy(
+                        currentUser = me ?: state.currentUser,
+                        chatMessages = initial,
+                        chatInbox = inbox ?: state.chatInbox,
+                        isChatLoading = false
+                    )
                 }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isChatLoading = false,
-                            snackbarMessage = friendlyError(err, "Gagal memuat riwayat obrolan.")
-                        )
-                    }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isChatLoading = false,
+                        snackbarMessage = friendlyError(err, "Gagal memuat riwayat obrolan.")
+                    )
                 }
+            }
         }
 
         chatObserverJob = viewModelScope.launch {
@@ -694,10 +744,12 @@ class SakinahViewModel(
         _uiState.update {
             it.copy(
                 activeChatPartner = null,
+                activeChatIsMutual = false,
                 chatMessages = emptyList(),
                 isChatLoading = false
             )
         }
+        refreshChatInbox()
     }
 
     fun sendChatMessage(text: String) {
@@ -716,26 +768,52 @@ class SakinahViewModel(
                             isSendingMessage = false
                         )
                     }
+                    refreshChatInbox()
                 }
                 .onFailure { err ->
-                    if (err is QuotaExceededException) {
-                        _uiState.update {
-                            it.copy(
-                                isSendingMessage = false,
-                                showUpgradeSheet = true,
-                                upgradeReason = err.message
-                            )
+                    when (err) {
+                        is ChatModerationException -> {
+                            _uiState.update { state ->
+                                val updatedMe = state.currentUser?.copy(
+                                    chatWarningCount = err.warningCount,
+                                    isChatBlocked = err.isChatBlocked,
+                                    chatBlockedReason = if (err.isChatBlocked) err.message else state.currentUser.chatBlockedReason
+                                )
+                                state.copy(
+                                    currentUser = updatedMe,
+                                    isSendingMessage = false,
+                                    chatModerationAlert = ChatModerationAlert(
+                                        warningCount = err.warningCount,
+                                        isChatBlocked = err.isChatBlocked,
+                                        message = err.message
+                                    )
+                                )
+                            }
                         }
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                isSendingMessage = false,
-                                snackbarMessage = friendlyError(err, "Pesan belum berhasil dikirim.")
-                            )
+                        is QuotaExceededException -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSendingMessage = false,
+                                    showUpgradeSheet = true,
+                                    upgradeReason = err.message
+                                )
+                            }
+                        }
+                        else -> {
+                            _uiState.update {
+                                it.copy(
+                                    isSendingMessage = false,
+                                    snackbarMessage = friendlyError(err, "Pesan belum berhasil dikirim.")
+                                )
+                            }
                         }
                     }
                 }
         }
+    }
+
+    fun dismissChatModerationAlert() {
+        _uiState.update { it.copy(chatModerationAlert = null) }
     }
 
     // -------------------------------------------------------------------------
@@ -846,6 +924,7 @@ class SakinahViewModel(
                     refreshBlockedUsers()
                     refreshExplore()
                     refreshMatches()
+                    refreshChatInbox()
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -868,6 +947,7 @@ class SakinahViewModel(
                     refreshBlockedUsers()
                     refreshExplore()
                     refreshMatches()
+                    refreshChatInbox()
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -1024,7 +1104,8 @@ class SakinahViewModel(
         userId: String,
         isVerified: Boolean,
         planTier: PlanTier,
-        isActive: Boolean
+        isActive: Boolean,
+        unblockChat: Boolean = false
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isAdminSaving = true) }
@@ -1033,7 +1114,8 @@ class SakinahViewModel(
                     userId = userId,
                     isVerified = isVerified,
                     planTier = planTier,
-                    isActive = isActive
+                    isActive = isActive,
+                    unblockChat = unblockChat
                 )
             }.onSuccess { updated ->
                 _uiState.update { state ->
@@ -1042,7 +1124,11 @@ class SakinahViewModel(
                         adminParticipants = state.adminParticipants.map {
                             if (it.id == updated.id) updated else it
                         },
-                        snackbarMessage = "Status peserta ${updated.name} berhasil diperbarui."
+                        snackbarMessage = if (unblockChat) {
+                            "Blokir obrolan ${updated.name} dibuka & status peserta diperbarui."
+                        } else {
+                            "Status peserta ${updated.name} berhasil diperbarui."
+                        }
                     )
                 }
             }.onFailure { err ->

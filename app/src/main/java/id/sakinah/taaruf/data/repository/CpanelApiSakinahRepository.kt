@@ -4,6 +4,8 @@ import id.sakinah.taaruf.data.model.AdminDashboardData
 import id.sakinah.taaruf.data.model.AdminPaymentItem
 import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.ChatInboxData
+import id.sakinah.taaruf.data.model.ChatThreadSummary
 import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.MessageRecord
@@ -55,6 +57,36 @@ internal data class CpanelMatchSummaryDto(
         isMutual = isMutual,
         likedAt = likedAt,
         note = note
+    )
+}
+
+@Serializable
+internal data class CpanelChatThreadDto(
+    @SerialName("profile") val profile: Profile,
+    @SerialName("is_mutual") val isMutual: Boolean = false,
+    @SerialName("last_message") val lastMessage: String = "",
+    @SerialName("last_sender_id") val lastSenderId: String = "",
+    @SerialName("last_message_at") val lastMessageAt: String = "",
+    @SerialName("sent_by_me_count") val sentByMeCount: Int = 0
+) {
+    fun toDomain(): ChatThreadSummary = ChatThreadSummary(
+        profile = profile,
+        isMutual = isMutual,
+        lastMessage = lastMessage,
+        lastSenderId = lastSenderId,
+        lastMessageAt = lastMessageAt,
+        sentByMeCount = sentByMeCount
+    )
+}
+
+@Serializable
+internal data class CpanelChatInboxDto(
+    @SerialName("used_chat_partners_count") val usedChatPartnersCount: Int = 0,
+    @SerialName("threads") val threads: List<CpanelChatThreadDto> = emptyList()
+) {
+    fun toDomain(): ChatInboxData = ChatInboxData(
+        usedChatPartnersCount = usedChatPartnersCount,
+        threads = threads.map { it.toDomain() }
     )
 }
 
@@ -242,6 +274,11 @@ class CpanelApiSakinahRepository(
         return json.decodeFromString<PrivateNote>(raw)
     }
 
+    override suspend fun fetchChatInbox(): ChatInboxData {
+        val raw = apiClient.getJson("chat/threads", requireAuth = true)
+        return json.decodeFromString<CpanelChatInboxDto>(raw).toDomain()
+    }
+
     override suspend fun fetchMessages(partnerId: String): List<MessageRecord> {
         val raw = apiClient.getJson(
             route = "messages",
@@ -311,8 +348,8 @@ class CpanelApiSakinahRepository(
     }
 
     override suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse {
-        require(targetTier == PlanTier.MEMBER || targetTier == PlanTier.VIP) {
-            "Paket pembayaran hanya tersedia untuk Member atau VIP."
+        require(targetTier in PlanTier.paidTiers) {
+            "Paket pembayaran hanya tersedia untuk paket Member 50 Rb, 100 Rb, 200 Rb, atau VIP 500 Rb."
         }
         val body = buildJsonObject {
             put("target_tier", targetTier.dbValue)
@@ -352,13 +389,15 @@ class CpanelApiSakinahRepository(
         userId: String,
         isVerified: Boolean,
         planTier: PlanTier,
-        isActive: Boolean
+        isActive: Boolean,
+        unblockChat: Boolean
     ): Profile {
         val body = buildJsonObject {
             put("user_id", userId)
             put("is_verified", isVerified)
             put("plan_tier", planTier.dbValue)
             put("is_active", isActive)
+            put("unblock_chat", unblockChat)
         }.toString()
         val raw = apiClient.postJson("admin/participants/update", body, requireAuth = true)
         return json.decodeFromString<Profile>(raw)

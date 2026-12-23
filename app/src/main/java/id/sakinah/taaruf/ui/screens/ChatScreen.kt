@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,9 +62,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
 import id.sakinah.taaruf.ui.theme.DangerRed
+import id.sakinah.taaruf.ui.theme.DangerRedSoft
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
@@ -81,6 +85,8 @@ import id.sakinah.taaruf.ui.theme.WarningAmberSoft
 fun ChatScreen(
     me: Profile,
     partner: Profile,
+    isMutualMatch: Boolean,
+    usedChatPartnersCount: Int,
     messages: List<MessageRecord>,
     isLoading: Boolean,
     isSending: Boolean,
@@ -89,7 +95,8 @@ fun ChatScreen(
     onViewBiodata: () -> Unit,
     onReport: () -> Unit,
     onBlock: () -> Unit,
-    onOpenUpgrade: () -> Unit
+    onOpenUpgrade: () -> Unit,
+    onContactAdmin: () -> Unit
 ) {
     var draft by rememberSaveable(partner.id) { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -99,8 +106,11 @@ fun ChatScreen(
         messages.count { it.senderId == me.id }
     }
     val maxMessages = me.planEnum.maxMessagesPerMatch
+    val maxPartners = me.planEnum.maxChatPartners
     val remainingMessages = maxMessages?.let { (it - sentByMeCount).coerceAtLeast(0) }
     val isQuotaExhausted = remainingMessages != null && remainingMessages <= 0
+    val isPartnerQuotaReached = sentByMeCount == 0 && maxPartners != null && usedChatPartnersCount >= maxPartners
+    val isBlockedByModeration = me.isChatBlocked
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -124,7 +134,7 @@ fun ChatScreen(
                 title = {
                     Column {
                         Text(
-                            text = partner.displayName(isMutualMatch = true),
+                            text = partner.displayName(isMutualMatch = isMutualMatch),
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1
                         )
@@ -191,9 +201,9 @@ fun ChatScreen(
                 .imePadding()
                 .navigationBarsPadding()
         ) {
-            // Strip Sisa Kuota Pesan
+            // Strip Sisa Kuota Pesan & Kuota Orang Pilihan
             Surface(
-                color = if (isQuotaExhausted) WarningAmberSoft else SakinahTealSoft,
+                color = if (isQuotaExhausted || isPartnerQuotaReached) WarningAmberSoft else SakinahTealSoft,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -203,17 +213,18 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = if (maxMessages == null) {
-                            "Paket VIP • Obrolan tanpa batas"
-                        } else {
-                            "Sisa kuota pesan Anda: $remainingMessages/$maxMessages (${me.planEnum.title})"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isQuotaExhausted) Color(0xFF92400E) else SakinahTealDark,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (maxMessages == null || maxPartners == null) {
+                                "${me.planEnum.title} • Bebas chat tanpa batas"
+                            } else {
+                                "Sisa chat di sini: $remainingMessages/$maxMessages • Teman chat: $usedChatPartnersCount/$maxPartners orang"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isQuotaExhausted || isPartnerQuotaReached) Color(0xFF92400E) else SakinahTealDark,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     if (maxMessages != null) {
                         TextButton(
                             onClick = onOpenUpgrade,
@@ -221,7 +232,7 @@ fun ChatScreen(
                         ) {
                             Text(
                                 text = "Upgrade",
-                                color = if (isQuotaExhausted) WarningAmber else SakinahRose,
+                                color = if (isQuotaExhausted || isPartnerQuotaReached) WarningAmber else SakinahRose,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -229,17 +240,42 @@ fun ChatScreen(
                 }
             }
 
-            // Pengingat Adab Ta'aruf
+            // Pengingat Adab & Aturan Anti Nomor HP/WA
             Surface(
-                color = SakinahRoseSoft.copy(alpha = 0.6f),
+                color = if (me.chatWarningCount in 1..SakinahConstants.MAX_CHAT_WARNINGS && !isBlockedByModeration) {
+                    WarningAmberSoft.copy(alpha = 0.75f)
+                } else {
+                    SakinahRoseSoft.copy(alpha = 0.6f)
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Jaga adab & kesopanan dalam berkomunikasi. Libatkan orang tua atau wali saat menuju tahap lanjutan.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SakinahTextMuted,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (me.chatWarningCount > 0 && !isBlockedByModeration) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = WarningAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = if (me.chatWarningCount in 1..SakinahConstants.MAX_CHAT_WARNINGS && !isBlockedByModeration) {
+                            "Peringatan ${me.chatWarningCount}/${SakinahConstants.MAX_CHAT_WARNINGS}: Dilarang mengirim nomor HP/WA (angka maupun huruf). Pesan otomatis terhapus & pelanggaran berikutnya memblokir obrolan."
+                        } else {
+                            "Jaga adab ta'aruf. Dilarang mengirim nomor telepon/WA (angka maupun huruf); pesan otomatis dihapus (3x peringatan -> blokir obrolan)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (me.chatWarningCount in 1..SakinahConstants.MAX_CHAT_WARNINGS && !isBlockedByModeration) {
+                            Color(0xFF92400E)
+                        } else {
+                            SakinahTextMuted
+                        }
+                    )
+                }
             }
 
             // Daftar Pesan Real-Time
@@ -276,84 +312,145 @@ fun ChatScreen(
                 }
             }
 
-            // Input Pesan atau CTA Upgrade bila kuota habis
+            // Input Pesan, Status Diblokir Moderasi, atau CTA Upgrade bila kuota habis
             Surface(
-                color = SakinahSurface,
-                border = BorderStroke(1.dp, SakinahRoseBorder),
+                color = if (isBlockedByModeration) DangerRedSoft else SakinahSurface,
+                border = BorderStroke(1.dp, if (isBlockedByModeration) DangerRed.copy(alpha = 0.45f) else SakinahRoseBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (isQuotaExhausted) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Kuota pesan untuk calon ini telah habis.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SakinahTextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = onOpenUpgrade,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                when {
+                    isBlockedByModeration -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Upgrade Paket")
+                            Text(
+                                text = "Obrolan Diblokir Sementara",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = DangerRed,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = me.chatBlockedReason.ifBlank {
+                                    "Fitur obrolan diblokir karena mengulangi pengiriman nomor telepon/WA setelah 3 kali peringatan. Silakan hubungi Admin untuk membuka blokiran."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DangerRed
+                            )
+                            Button(
+                                onClick = onContactAdmin,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Hubungi Admin untuk Buka Blokir")
+                            }
                         }
                     }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            placeholder = { Text("Tulis pesan ta'aruf yang sopan...") },
-                            maxLines = 4,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = SakinahRose,
-                                unfocusedBorderColor = SakinahRoseBorder,
-                                focusedContainerColor = SakinahBackground,
-                                unfocusedContainerColor = SakinahBackground
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = {
-                                val text = draft.trim()
-                                if (text.isNotEmpty()) {
-                                    onSendMessage(text)
-                                    draft = ""
-                                }
-                            },
-                            enabled = !isSending && draft.isNotBlank(),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                    isPartnerQuotaReached -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            if (isSending) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Kirim pesan",
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            Text(
+                                text = "Batas chat ${me.planEnum.title} (maks. $maxPartners orang pilihan) telah tercapai.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SakinahTextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = onOpenUpgrade,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                            ) {
+                                Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Upgrade Paket")
+                            }
+                        }
+                    }
+                    isQuotaExhausted -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Kuota pembicaraan pada pilihan ini ($maxMessages kali chat) telah habis.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SakinahTextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = onOpenUpgrade,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                            ) {
+                                Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Upgrade Paket")
+                            }
+                        }
+                    }
+                    else -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                placeholder = { Text("Tulis pesan ta'aruf yang sopan...") },
+                                maxLines = 4,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = SakinahRose,
+                                    unfocusedBorderColor = SakinahRoseBorder,
+                                    focusedContainerColor = SakinahBackground,
+                                    unfocusedContainerColor = SakinahBackground
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val text = draft.trim()
+                                    if (text.isNotEmpty()) {
+                                        onSendMessage(text)
+                                        draft = ""
+                                    }
+                                },
+                                enabled = !isSending && draft.isNotBlank(),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
+                            ) {
+                                if (isSending) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Kirim pesan",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }

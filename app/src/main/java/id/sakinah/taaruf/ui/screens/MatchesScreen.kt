@@ -70,7 +70,7 @@ import id.sakinah.taaruf.ui.theme.SakinahTextSecondary
 fun MatchesScreen(
     state: SakinahUiState,
     onRefresh: () -> Unit,
-    onOpenChat: (Profile) -> Unit,
+    onOpenChat: (Profile, Boolean) -> Unit,
     onViewBiodata: (Profile, Boolean) -> Unit,
     onOpenPrivateNotes: (MatchSummary) -> Unit,
     onCancelMatch: (String) -> Unit
@@ -136,7 +136,7 @@ fun MatchesScreen(
                     state.mutualMatches.forEach { match ->
                         MatchItemCard(
                             match = match,
-                            onOpenChat = { onOpenChat(match.profile) },
+                            onOpenChat = { onOpenChat(match.profile, true) },
                             onViewBiodata = { onViewBiodata(match.profile, true) },
                             onOpenNotes = { onOpenPrivateNotes(match) },
                             onCancelClick = { cancelTarget = match }
@@ -145,13 +145,20 @@ fun MatchesScreen(
                 }
             }
 
-            // Bagian 2: Menunggu Balasan
-            SectionHeader(
-                title = "Menunggu Balasan",
-                count = state.pendingMatches.size,
-                accentColor = SakinahTeal,
-                icon = Icons.Rounded.HourglassTop
-            )
+            // Bagian 2: Pilihan yang Disukai (Menunggu Balasan) — tetap bisa mulai obrolan!
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SectionHeader(
+                    title = "Pilihan Disukai (Menunggu Balasan)",
+                    count = state.pendingMatches.size,
+                    accentColor = SakinahTeal,
+                    icon = Icons.Rounded.HourglassTop
+                )
+                Text(
+                    text = "Anda dapat langsung memulai obrolan pada pilihan yang disukai sesuai kuota paket aktif.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SakinahTextSecondary
+                )
+            }
 
             if (state.pendingMatches.isEmpty()) {
                 SakinahCard {
@@ -166,7 +173,7 @@ fun MatchesScreen(
                     state.pendingMatches.forEach { match ->
                         MatchItemCard(
                             match = match,
-                            onOpenChat = null,
+                            onOpenChat = { onOpenChat(match.profile, false) },
                             onViewBiodata = { onViewBiodata(match.profile, false) },
                             onOpenNotes = { onOpenPrivateNotes(match) },
                             onCancelClick = { cancelTarget = match }

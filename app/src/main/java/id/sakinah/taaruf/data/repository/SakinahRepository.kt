@@ -2,6 +2,7 @@ package id.sakinah.taaruf.data.repository
 
 import id.sakinah.taaruf.data.model.AdminDashboardData
 import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.ChatInboxData
 import id.sakinah.taaruf.data.model.LikeActionResult
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.MessageRecord
@@ -43,7 +44,8 @@ interface SakinahRepository {
     // Catatan Pribadi & Tahap Ta'aruf
     suspend fun savePrivateNote(targetUserId: String, stage: String, note: String): PrivateNote
 
-    // Obrolan Real-Time
+    // Obrolan Real-Time & Daftar Chat
+    suspend fun fetchChatInbox(): ChatInboxData
     suspend fun fetchMessages(partnerId: String): List<MessageRecord>
     fun observeMessages(partnerId: String): Flow<MessageRecord>
     suspend fun sendMessage(partnerId: String, content: String): MessageRecord
@@ -65,7 +67,8 @@ interface SakinahRepository {
         userId: String,
         isVerified: Boolean,
         planTier: PlanTier,
-        isActive: Boolean
+        isActive: Boolean,
+        unblockChat: Boolean = false
     ): Profile
     suspend fun adminUpdateReportStatus(reportId: String, status: String)
 }

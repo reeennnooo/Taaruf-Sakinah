@@ -4,6 +4,8 @@ object SakinahConstants {
     const val ALL_CITIES_OPTION = "Semua Kota"
     const val MIN_AGE = 15
     const val MAX_AGE = 60
+    const val MAX_CHAT_WARNINGS = 3
+    const val ADMIN_CONTACT_EMAIL = "admin@sakinah.id"
 
     /**
      * 47 kota besar di Indonesia secara alfabetis (Ambon hingga Yogyakarta).

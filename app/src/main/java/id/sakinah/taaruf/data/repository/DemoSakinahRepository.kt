@@ -5,6 +5,9 @@ import id.sakinah.taaruf.data.model.AdminPaymentItem
 import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BiodataMendalam
 import id.sakinah.taaruf.data.model.BlockedUserSummary
+import id.sakinah.taaruf.data.model.ChatInboxData
+import id.sakinah.taaruf.data.model.ChatModerationException
+import id.sakinah.taaruf.data.model.ChatThreadSummary
 import id.sakinah.taaruf.data.model.CiriKarakter
 import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.LikeActionResult
@@ -23,6 +26,7 @@ import id.sakinah.taaruf.data.model.QuotaExceededException
 import id.sakinah.taaruf.data.model.QuotaKind
 import id.sakinah.taaruf.data.model.ReportRecord
 import id.sakinah.taaruf.data.model.SignUpInput
+import id.sakinah.taaruf.domain.ContactInfoDetector
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -797,6 +801,13 @@ class DemoSakinahRepository : SakinahRepository {
         return aLikesB && bLikesA
     }
 
+    private fun canChatWith(senderId: String, partnerId: String): Boolean {
+        if (isBlockedBetween(senderId, partnerId)) return false
+        val liked = likes.any { it.fromUserId == senderId && it.toUserId == partnerId }
+        val receivedFromPartner = messages.any { it.senderId == partnerId && it.receiverId == senderId }
+        return liked || receivedFromPartner
+    }
+
     override suspend fun getCurrentProfile(): Profile? {
         val uid = currentUserId ?: return null
         return profiles[uid]
@@ -934,14 +945,7 @@ class DemoSakinahRepository : SakinahRepository {
             throw IllegalStateException("Interaksi tidak tersedia karena akun saling memblokir.")
         }
 
-        val maxLikes = me.planEnum.maxLikes
-        if (maxLikes != null && getOutgoingLikeCount() >= maxLikes) {
-            throw QuotaExceededException(
-                kind = QuotaKind.LIKES,
-                message = "Kuota pilihan calon ${me.planEnum.title} (maksimal $maxLikes calon) telah habis. Silakan upgrade paket."
-            )
-        }
-
+        // Menyukai calon tanpa batas untuk seluruh paket
         if (likes.none { it.fromUserId == me.id && it.toUserId == targetProfile.id }) {
             likes.add(
                 LikeRecord(
@@ -996,6 +1000,44 @@ class DemoSakinahRepository : SakinahRepository {
         return saved
     }
 
+    override suspend fun fetchChatInbox(): ChatInboxData {
+        val me = requireActiveProfile()
+        val myMessages = messages
+            .filter {
+                (it.senderId == me.id || it.receiverId == me.id) &&
+                    !isBlockedBetween(me.id, if (it.senderId == me.id) it.receiverId else it.senderId)
+            }
+            .sortedByDescending { it.createdAt }
+
+        val usedPartners = messages
+            .filter { it.senderId == me.id }
+            .map { it.receiverId }
+            .distinct()
+            .size
+
+        val grouped = myMessages.groupBy { msg ->
+            if (msg.senderId == me.id) msg.receiverId else msg.senderId
+        }
+
+        val threads = grouped.mapNotNull { (pid, msgs) ->
+            val partner = profiles[pid] ?: return@mapNotNull null
+            val latest = msgs.first()
+            ChatThreadSummary(
+                profile = partner,
+                isMutual = isMutualMatch(me.id, pid),
+                lastMessage = latest.content,
+                lastSenderId = latest.senderId,
+                lastMessageAt = latest.createdAt,
+                sentByMeCount = msgs.count { it.senderId == me.id }
+            )
+        }.sortedByDescending { it.lastMessageAt }
+
+        return ChatInboxData(
+            usedChatPartnersCount = usedPartners,
+            threads = threads
+        )
+    }
+
     override suspend fun fetchMessages(partnerId: String): List<MessageRecord> {
         val me = requireActiveProfile()
         if (isBlockedBetween(me.id, partnerId)) return emptyList()
@@ -1025,16 +1067,70 @@ class DemoSakinahRepository : SakinahRepository {
         if (isBlockedBetween(me.id, partnerId)) {
             throw IllegalStateException("Tidak dapat mengirim pesan karena akun saling memblokir.")
         }
-        if (!isMutualMatch(me.id, partnerId)) {
-            throw IllegalStateException("Ruang obrolan hanya terbuka jika kedua belah pihak saling cocok.")
+        if (!canChatWith(me.id, partnerId)) {
+            throw IllegalStateException("Sukai profil calon terlebih dahulu untuk memulai obrolan.")
+        }
+
+        if (me.isChatBlocked) {
+            throw ChatModerationException(
+                warningCount = me.chatWarningCount,
+                isChatBlocked = true,
+                message = "Fitur obrolan Anda diblokir karena mengulangi pengiriman nomor telepon/WA setelah 3 kali peringatan. Silakan hubungi Admin Sakinah untuk membuka blokiran."
+            )
+        }
+
+        // Auto-delete jika terdeteksi mengirim nomor HP atau WhatsApp (angka maupun huruf)
+        val detection = ContactInfoDetector.detect(trimmed)
+        if (detection.detected) {
+            val nextWarning = me.chatWarningCount + 1
+            if (nextWarning <= 3) {
+                profiles[me.id] = me.copy(chatWarningCount = nextWarning)
+                val msg = if (nextWarning < 3) {
+                    "Peringatan $nextWarning/3: Pesan Anda otomatis dihapus karena terdeteksi mengirimkan nomor telepon atau WhatsApp (angka/huruf). Mohon tetap berkomunikasi di ruang obrolan Sakinah."
+                } else {
+                    "Peringatan 3/3 (Terakhir): Pesan Anda otomatis dihapus karena terdeteksi mengirimkan nomor telepon atau WhatsApp. Jika masih diulangi, fitur obrolan Anda akan diblokir dan harus menghubungi Admin untuk membukanya."
+                }
+                throw ChatModerationException(
+                    warningCount = nextWarning,
+                    isChatBlocked = false,
+                    message = msg
+                )
+            } else {
+                val reason = "Fitur obrolan diblokir otomatis karena mengulangi pengiriman nomor telepon/WhatsApp setelah 3 kali peringatan."
+                profiles[me.id] = me.copy(
+                    chatWarningCount = nextWarning,
+                    isChatBlocked = true,
+                    chatBlockedReason = reason
+                )
+                throw ChatModerationException(
+                    warningCount = nextWarning,
+                    isChatBlocked = true,
+                    message = "Pesan otomatis dihapus dan fitur obrolan Anda kini DIBLOKIR karena mengulangi pengiriman nomor telepon/WhatsApp setelah 3 kali peringatan. Silakan hubungi Admin Sakinah untuk membuka blokiran."
+                )
+            }
+        }
+
+        val alreadySent = messages.count { it.senderId == me.id && it.receiverId == partnerId }
+        val maxPartners = me.planEnum.maxChatPartners
+        if (alreadySent == 0 && maxPartners != null) {
+            val distinctPartners = messages
+                .filter { it.senderId == me.id }
+                .map { it.receiverId }
+                .distinct()
+                .size
+            if (distinctPartners >= maxPartners) {
+                throw QuotaExceededException(
+                    kind = QuotaKind.CHAT_PARTNERS,
+                    message = "Batas berkomunikasi obrolan ${me.planEnum.title} (maksimal $maxPartners orang pilihan) telah tercapai. Silakan upgrade paket."
+                )
+            }
         }
 
         val maxMessages = me.planEnum.maxMessagesPerMatch
-        val alreadySent = messages.count { it.senderId == me.id && it.receiverId == partnerId }
         if (maxMessages != null && alreadySent >= maxMessages) {
             throw QuotaExceededException(
                 kind = QuotaKind.MESSAGES,
-                message = "Kuota pesan ${me.planEnum.title} (maksimal $maxMessages pesan per calon) telah habis. Silakan upgrade paket."
+                message = "Kuota pembicaraan obrolan ${me.planEnum.title} (maksimal $maxMessages kali chat per pilihan) telah habis. Silakan upgrade paket."
             )
         }
 
@@ -1097,7 +1193,9 @@ class DemoSakinahRepository : SakinahRepository {
     override suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse {
         delay(250)
         val me = requireActiveProfile()
-        require(targetTier == PlanTier.MEMBER || targetTier == PlanTier.VIP)
+        require(targetTier in PlanTier.paidTiers) {
+            "Paket pembayaran hanya tersedia untuk paket Member 50 Rb, 100 Rb, 200 Rb, atau VIP 500 Rb."
+        }
         if (me.planEnum.rank >= targetTier.rank) {
             throw IllegalStateException("Paket aktif Anda saat ini sudah ${me.planEnum.title}.")
         }
@@ -1207,7 +1305,8 @@ class DemoSakinahRepository : SakinahRepository {
         userId: String,
         isVerified: Boolean,
         planTier: PlanTier,
-        isActive: Boolean
+        isActive: Boolean,
+        unblockChat: Boolean
     ): Profile {
         val me = requireActiveProfile()
         if (!me.isSuperAdmin) {
@@ -1218,11 +1317,22 @@ class DemoSakinahRepository : SakinahRepository {
         if (target.isSuperAdmin) {
             throw IllegalArgumentException("Akun Super Admin tidak dapat diubah dari daftar peserta.")
         }
-        val updated = target.copy(
-            isVerified = isVerified,
-            planTier = planTier.dbValue,
-            isActive = isActive
-        )
+        val updated = if (unblockChat) {
+            target.copy(
+                isVerified = isVerified,
+                planTier = planTier.dbValue,
+                isActive = isActive,
+                isChatBlocked = false,
+                chatWarningCount = 0,
+                chatBlockedReason = ""
+            )
+        } else {
+            target.copy(
+                isVerified = isVerified,
+                planTier = planTier.dbValue,
+                isActive = isActive
+            )
+        }
         profiles[userId] = updated
         return updated
     }

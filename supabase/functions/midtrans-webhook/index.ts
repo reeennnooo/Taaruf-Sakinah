@@ -6,8 +6,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
 const TIER_RANK: Record<string, number> = {
   free: 0,
-  member: 1,
-  vip: 2,
+  member_50: 1,
+  member_100: 2,
+  member: 3,
+  vip: 4,
 };
 
 async function sha512Hex(input: string): Promise<string> {

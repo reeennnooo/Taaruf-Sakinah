@@ -121,7 +121,7 @@ fun ExploreScreen(
         // 1. Strip Kuota Paket Aktif + Tombol Upgrade Paket
         QuotaTopStrip(
             me = me,
-            outgoingLikes = state.outgoingLikeCount,
+            usedChatPartners = state.chatInbox.usedChatPartnersCount,
             onUpgradeClick = onOpenUpgrade
         )
 
@@ -367,19 +367,15 @@ fun ExploreScreen(
 @Composable
 private fun QuotaTopStrip(
     me: Profile,
-    outgoingLikes: Int,
+    usedChatPartners: Int,
     onUpgradeClick: () -> Unit
 ) {
     val plan = me.planEnum
-    val likeQuotaText = if (plan.maxLikes == null) {
-        "Pilihan calon: Tanpa batas"
+    val likeQuotaText = "Suka: Tanpa batas"
+    val chatQuotaText = if (plan.maxChatPartners == null || plan.maxMessagesPerMatch == null) {
+        "Chat: Bebas tanpa batas orang & percakapan"
     } else {
-        "Pilihan calon: $outgoingLikes/${plan.maxLikes}"
-    }
-    val chatQuotaText = if (plan.maxMessagesPerMatch == null) {
-        "Chat: Tanpa batas"
-    } else {
-        "Chat: maks. ${plan.maxMessagesPerMatch}/calon"
+        "Chat: $usedChatPartners/${plan.maxChatPartners} orang • maks. ${plan.maxMessagesPerMatch}x chat/pilihan"
     }
 
     SakinahCard(

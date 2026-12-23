@@ -15,15 +15,21 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const PLAN_PRICES: Record<"member" | "vip", { amount: number; label: string }> = {
-  member: { amount: 200000, label: "Paket Member Sakinah" },
-  vip: { amount: 500000, label: "Paket VIP Sakinah" },
+type PaidTier = "member_50" | "member_100" | "member" | "vip";
+
+const PLAN_PRICES: Record<PaidTier, { amount: number; label: string }> = {
+  member_50: { amount: 50000, label: "Paket Member 50 Rb Sakinah" },
+  member_100: { amount: 100000, label: "Paket Member 100 Rb Sakinah" },
+  member: { amount: 200000, label: "Paket Member 200 Rb Sakinah" },
+  vip: { amount: 500000, label: "Paket Member VIP 500 Rb Sakinah" },
 };
 
 const TIER_RANK: Record<string, number> = {
   free: 0,
-  member: 1,
-  vip: 2,
+  member_50: 1,
+  member_100: 2,
+  member: 3,
+  vip: 4,
 };
 
 function jsonResponse(payload: unknown, status = 200) {
@@ -166,9 +172,12 @@ Deno.serve(async (req) => {
     }
 
     // Mode utama: buat transaksi Midtrans Snap baru
-    const targetTier = body?.target_tier as "member" | "vip";
-    if (targetTier !== "member" && targetTier !== "vip") {
-      return jsonResponse({ error: "Pilihan paket tidak valid. Pilih 'member' atau 'vip'." }, 400);
+    const targetTier = String(body?.target_tier ?? "").toLowerCase() as PaidTier;
+    if (!(targetTier in PLAN_PRICES)) {
+      return jsonResponse(
+        { error: "Pilihan paket tidak valid. Pilih 'member_50', 'member_100', 'member', atau 'vip'." },
+        400,
+      );
     }
 
     const { data: profile, error: profileError } = await adminClient

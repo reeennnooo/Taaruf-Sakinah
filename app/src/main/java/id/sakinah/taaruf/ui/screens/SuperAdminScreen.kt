@@ -118,7 +118,7 @@ fun SuperAdminScreen(
     onVerifiedFilterChange: (String) -> Unit,
     onResetFilters: () -> Unit,
     onViewFullBiodata: (Profile) -> Unit,
-    onUpdateParticipant: (userId: String, isVerified: Boolean, planTier: PlanTier, isActive: Boolean) -> Unit,
+    onUpdateParticipant: (userId: String, isVerified: Boolean, planTier: PlanTier, isActive: Boolean, unblockChat: Boolean) -> Unit,
     onUpdateReportStatus: (reportId: String, status: String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -133,8 +133,15 @@ fun SuperAdminScreen(
     val akhwatCount = remember(allParticipants) { allParticipants.count { it.genderEnum == Gender.AKHWAT } }
     val verifiedCount = remember(allParticipants) { allParticipants.count { it.isVerified } }
     val activeCount = remember(allParticipants) { allParticipants.count { it.isActive } }
-    val memberCount = remember(allParticipants) { allParticipants.count { it.planEnum == PlanTier.MEMBER } }
+    val memberCount = remember(allParticipants) {
+        allParticipants.count {
+            it.planEnum == PlanTier.MEMBER_50 ||
+                it.planEnum == PlanTier.MEMBER_100 ||
+                it.planEnum == PlanTier.MEMBER_200
+        }
+    }
     val vipCount = remember(allParticipants) { allParticipants.count { it.planEnum == PlanTier.VIP } }
+    val chatBlockedCount = remember(allParticipants) { allParticipants.count { it.isChatBlocked } }
     val pendingReportsCount = remember(state.adminReports) {
         state.adminReports.count { it.status == "pending" }
     }
@@ -178,7 +185,7 @@ fun SuperAdminScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Pantau seluruh peserta Ikhwan & Akhwat, biodata lengkap, verifikasi, moderasi laporan, serta transaksi Midtrans.",
+                        text = "Pantau seluruh peserta Ikhwan & Akhwat, biodata lengkap, verifikasi, buka blokir obrolan, moderasi laporan, serta transaksi Midtrans.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SakinahTealDark
                     )
@@ -218,10 +225,10 @@ fun SuperAdminScreen(
                 modifier = Modifier.weight(1f)
             )
             AdminStatCard(
-                title = "Cocok & Laporan",
+                title = "Moderasi & Cocok",
                 value = "${state.adminTotalMutualMatches}",
-                subtitle = "Saling cocok • $pendingReportsCount laporan baru",
-                accentColor = if (pendingReportsCount > 0) DangerRed else SakinahTeal,
+                subtitle = "$pendingReportsCount laporan • $chatBlockedCount chat diblokir",
+                accentColor = if (pendingReportsCount > 0 || chatBlockedCount > 0) DangerRed else SakinahTeal,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -389,7 +396,7 @@ fun SuperAdminScreen(
                             Text("Paket Keanggotaan", style = MaterialTheme.typography.labelMedium, color = SakinahTextSecondary)
                             Spacer(modifier = Modifier.height(4.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Semua", "Gratis", "Member", "VIP").forEach { item ->
+                                listOf("Semua", "Gratis", "Member 50 Rb", "Member 100 Rb", "Member 200 Rb", "VIP 500 Rb").forEach { item ->
                                     FilterChip(
                                         selected = state.adminPlanFilter == item,
                                         onClick = { onPlanFilterChange(item) },
@@ -404,16 +411,16 @@ fun SuperAdminScreen(
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text("Status Verifikasi", style = MaterialTheme.typography.labelMedium, color = SakinahTextSecondary)
+                            Text("Status Verifikasi & Moderasi Chat", style = MaterialTheme.typography.labelMedium, color = SakinahTextSecondary)
                             Spacer(modifier = Modifier.height(4.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Semua", "Terverifikasi", "Belum Verifikasi").forEach { item ->
+                                listOf("Semua", "Terverifikasi", "Belum Verifikasi", "Chat Diblokir").forEach { item ->
                                     FilterChip(
                                         selected = state.adminVerifiedFilter == item,
                                         onClick = { onVerifiedFilterChange(item) },
                                         label = { Text(item) },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = SakinahTeal,
+                                            selectedContainerColor = if (item == "Chat Diblokir") DangerRed else SakinahTeal,
                                             selectedLabelColor = Color.White,
                                             containerColor = SakinahBackground
                                         )
@@ -525,15 +532,15 @@ fun SuperAdminScreen(
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    // Bottom Sheet Kelola Status Peserta (Verifikasi, Paket, Status Aktif)
+    // Bottom Sheet Kelola Status Peserta (Verifikasi, Paket, Status Aktif, & Buka Blokir Chat)
     manageTarget?.let { target ->
         AdminManageParticipantSheet(
             profile = target,
             email = state.adminParticipantEmails[target.id].orEmpty(),
             isSaving = state.isAdminSaving,
             onDismiss = { manageTarget = null },
-            onSave = { verified, plan, active ->
-                onUpdateParticipant(target.id, verified, plan, active)
+            onSave = { verified, plan, active, unblockChat ->
+                onUpdateParticipant(target.id, verified, plan, active, unblockChat)
                 manageTarget = null
             }
         )
@@ -668,6 +675,34 @@ private fun AdminParticipantCard(
                     color = if (profile.isActive) ActiveGreen else DangerRed,
                     fontWeight = FontWeight.SemiBold
                 )
+            }
+
+            if (profile.isChatBlocked) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = DangerRedSoft
+                ) {
+                    Text(
+                        text = "Chat Diblokir",
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DangerRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else if (profile.chatWarningCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = WarningAmberSoft
+                ) {
+                    Text(
+                        text = "Peringatan Chat ${profile.chatWarningCount}/${SakinahConstants.MAX_CHAT_WARNINGS}",
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WarningAmber,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             if (profile.hideFullNameUntilMatch) {
@@ -935,12 +970,13 @@ private fun AdminManageParticipantSheet(
     email: String,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onSave: (isVerified: Boolean, planTier: PlanTier, isActive: Boolean) -> Unit
+    onSave: (isVerified: Boolean, planTier: PlanTier, isActive: Boolean, unblockChat: Boolean) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isVerified by remember(profile.id) { mutableStateOf(profile.isVerified) }
     var selectedPlan by remember(profile.id) { mutableStateOf(profile.planEnum) }
     var isActive by remember(profile.id) { mutableStateOf(profile.isActive) }
+    var unblockChat by remember(profile.id) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -951,6 +987,7 @@ private fun AdminManageParticipantSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -967,6 +1004,53 @@ private fun AdminManageParticipantSheet(
                 )
                 if (email.isNotBlank()) {
                     Text(email, style = MaterialTheme.typography.bodySmall, color = SakinahTextMuted)
+                }
+            }
+
+            if (profile.isChatBlocked || profile.chatWarningCount > 0) {
+                SakinahCard(
+                    containerColor = if (profile.isChatBlocked) DangerRedSoft else WarningAmberSoft,
+                    borderColor = if (profile.isChatBlocked) DangerRed.copy(alpha = 0.45f) else WarningAmber.copy(alpha = 0.45f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (profile.isChatBlocked) {
+                                    "Buka Blokir Obrolan & Reset Peringatan"
+                                } else {
+                                    "Reset Peringatan Chat (${profile.chatWarningCount}/${SakinahConstants.MAX_CHAT_WARNINGS})"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (profile.isChatBlocked) DangerRed else Color(0xFF92400E),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (profile.isChatBlocked) {
+                                    profile.chatBlockedReason.ifBlank {
+                                        "Obrolan diblokir otomatis karena mengulangi pengiriman nomor telepon/WA. Aktifkan tombol ini untuk membuka kembali blokiran chat peserta."
+                                    }
+                                } else {
+                                    "Peserta memiliki ${profile.chatWarningCount} catatan peringatan nomor telepon/WA. Aktifkan untuk mengatur ulang ke 0."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (profile.isChatBlocked) DangerRed else Color(0xFF92400E)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = unblockChat,
+                            onCheckedChange = { unblockChat = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = SakinahTeal
+                            )
+                        )
+                    }
                 }
             }
 
@@ -1016,9 +1100,12 @@ private fun AdminManageParticipantSheet(
             }
 
             SakinahCard {
-                Text("Paket Keanggotaan", style = MaterialTheme.typography.titleSmall)
+                Text("Paket Keanggotaan (5 Pilihan)", style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     PlanTier.entries.forEach { tier ->
                         FilterChip(
                             selected = selectedPlan == tier,
@@ -1035,7 +1122,7 @@ private fun AdminManageParticipantSheet(
             }
 
             Button(
-                onClick = { onSave(isVerified, selectedPlan, isActive) },
+                onClick = { onSave(isVerified, selectedPlan, isActive, unblockChat) },
                 enabled = !isSaving,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1051,7 +1138,13 @@ private fun AdminManageParticipantSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("Simpan Perubahan Peserta")
+                Text(
+                    if (unblockChat && profile.isChatBlocked) {
+                        "Buka Blokir Chat & Simpan"
+                    } else {
+                        "Simpan Perubahan Peserta"
+                    }
+                )
             }
         }
     }

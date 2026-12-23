@@ -178,7 +178,9 @@ fun CompatibilityBadge(scorePercent: Int, modifier: Modifier = Modifier) {
 fun PlanTierBadge(plan: PlanTier, modifier: Modifier = Modifier) {
     val (bg, fg) = when (plan) {
         PlanTier.VIP -> WarningAmberSoft to WarningAmber
-        PlanTier.MEMBER -> SakinahTealSoft to SakinahTealDark
+        PlanTier.MEMBER_200 -> SakinahTealSoft to SakinahTealDark
+        PlanTier.MEMBER_100 -> SakinahTealSoft to SakinahTeal
+        PlanTier.MEMBER_50 -> SakinahRoseSoft to SakinahRose
         PlanTier.FREE -> SakinahRoseSoft to SakinahRoseDark
     }
     Surface(
@@ -188,8 +190,10 @@ fun PlanTierBadge(plan: PlanTier, modifier: Modifier = Modifier) {
     ) {
         Text(
             text = when (plan) {
-                PlanTier.VIP -> "VIP"
-                PlanTier.MEMBER -> "Member"
+                PlanTier.VIP -> "VIP 500 Rb"
+                PlanTier.MEMBER_200 -> "Member 200 Rb"
+                PlanTier.MEMBER_100 -> "Member 100 Rb"
+                PlanTier.MEMBER_50 -> "Member 50 Rb"
                 PlanTier.FREE -> "Gratis"
             },
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
@@ -314,4 +318,43 @@ fun launchCustomTabUrl(context: Context, url: String) {
             context.startActivity(fallback)
         }
     }
+}
+
+/**
+ * Membuka aplikasi email perangkat untuk menghubungi Admin Sakinah
+ * guna mengajukan pembukaan blokir obrolan. Mengembalikan false bila perangkat tidak memiliki aplikasi email.
+ */
+fun launchContactAdminEmail(
+    context: Context,
+    userName: String,
+    userId: String,
+    reason: String = ""
+): Boolean {
+    val subject = "Permohonan Buka Blokir Obrolan Sakinah — $userName"
+    val body = buildString {
+        appendLine("Assalamu'alaikum Admin Sakinah,")
+        appendLine()
+        appendLine("Saya memohon bantuan untuk membuka kembali blokiran fitur obrolan pada akun Sakinah saya.")
+        appendLine("Saya berkomitmen tidak lagi mengirimkan nomor telepon atau WhatsApp di dalam ruang obrolan.")
+        appendLine()
+        appendLine("Nama Akun : $userName")
+        appendLine("ID Peserta: $userId")
+        if (reason.isNotBlank()) {
+            appendLine("Keterangan: $reason")
+        }
+        appendLine()
+        append("Jazakumullahu khairan.")
+    }
+    val mailtoUri = Uri.parse(
+        "mailto:${id.sakinah.taaruf.data.model.SakinahConstants.ADMIN_CONTACT_EMAIL}" +
+            "?subject=${Uri.encode(subject)}" +
+            "&body=${Uri.encode(body)}"
+    )
+    return runCatching {
+        val intent = Intent(Intent.ACTION_SENDTO, mailtoUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
 }

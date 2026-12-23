@@ -2,6 +2,7 @@ package id.sakinah.taaruf.data.remote
 
 import android.content.Context
 import id.sakinah.taaruf.BuildConfig
+import id.sakinah.taaruf.data.model.ChatModerationException
 import id.sakinah.taaruf.data.model.QuotaExceededException
 import id.sakinah.taaruf.data.model.QuotaKind
 import io.ktor.client.HttpClient
@@ -31,7 +32,9 @@ class CpanelApiException(
 @Serializable
 internal data class CpanelErrorEnvelope(
     @SerialName("error") val error: String? = null,
-    @SerialName("code") val code: String? = null
+    @SerialName("code") val code: String? = null,
+    @SerialName("chat_warning_count") val chatWarningCount: Int? = null,
+    @SerialName("is_chat_blocked") val isChatBlocked: Boolean? = null
 )
 
 class CpanelApiClient(
@@ -127,6 +130,33 @@ class CpanelApiClient(
 
         if (status == 401 && wasAuthenticated) {
             clearToken()
+        }
+
+        if (errorCode.equals("CHAT_CONTACT_WARNING", ignoreCase = true)) {
+            throw ChatModerationException(
+                warningCount = parsed?.chatWarningCount ?: 1,
+                isChatBlocked = false,
+                message = errorMsg
+            )
+        }
+
+        if (errorCode.equals("CHAT_BLOCKED_BY_MODERATION", ignoreCase = true) ||
+            errorMsg.contains("CHAT_BLOCKED_BY_MODERATION", ignoreCase = true)
+        ) {
+            throw ChatModerationException(
+                warningCount = parsed?.chatWarningCount ?: 4,
+                isChatBlocked = true,
+                message = errorMsg.removePrefix("CHAT_BLOCKED_BY_MODERATION:").trim()
+            )
+        }
+
+        if (errorCode.equals("QUOTA_CHAT_PARTNERS_EXCEEDED", ignoreCase = true) ||
+            errorMsg.contains("QUOTA_CHAT_PARTNERS_EXCEEDED", ignoreCase = true)
+        ) {
+            throw QuotaExceededException(
+                kind = QuotaKind.CHAT_PARTNERS,
+                message = errorMsg.removePrefix("QUOTA_CHAT_PARTNERS_EXCEEDED:").trim()
+            )
         }
 
         if (errorCode.equals("QUOTA_LIKES_EXCEEDED", ignoreCase = true) ||

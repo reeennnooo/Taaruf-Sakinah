@@ -1,6 +1,7 @@
 package id.sakinah.taaruf.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,16 +11,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
@@ -48,16 +54,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -76,7 +87,10 @@ import id.sakinah.taaruf.ui.theme.SakinahTeal
 import id.sakinah.taaruf.ui.theme.SakinahTealDark
 import id.sakinah.taaruf.ui.theme.SakinahTealSoft
 import id.sakinah.taaruf.ui.theme.SakinahTextSecondary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AuthScreen(
     isDemoMode: Boolean,
@@ -107,18 +121,35 @@ fun AuthScreen(
     var selectedCity by rememberSaveable { mutableStateOf("Bandung") }
 
     val ageOptions = remember { (SakinahConstants.MIN_AGE..SakinahConstants.MAX_AGE).map { "$it tahun" } }
+    val scrollState = rememberScrollState()
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+
+    val nameBringIntoView = remember { BringIntoViewRequester() }
+    val emailBringIntoView = remember { BringIntoViewRequester() }
+    val passwordBringIntoView = remember { BringIntoViewRequester() }
+
+    fun submitForm() {
+        focusManager.clearFocus()
+        if (selectedTab == 0) {
+            onSignIn(email, password)
+        } else {
+            onSignUp(email, password, name, gender, selectedAge, selectedCity)
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(SakinahBackground)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(scrollState)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Header Brand Sakinah
         Box(
@@ -150,7 +181,7 @@ fun AuthScreen(
             )
         }
 
-        // Banner Mode Demo Lokal jika SUPABASE_URL belum diisi
+        // Banner Mode Demo Lokal jika CPANEL_API_URL & SUPABASE_URL belum diisi
         if (isDemoMode) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -289,10 +320,27 @@ fun AuthScreen(
                     label = { Text("Nama Panggilan") },
                     placeholder = { Text("Contoh: Ahmad Fauzan atau Aisyah") },
                     leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = textFieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(nameBringIntoView)
+                        .onFocusEvent { state ->
+                            if (state.isFocused) {
+                                scope.launch {
+                                    delay(220)
+                                    nameBringIntoView.bringIntoView()
+                                }
+                            }
+                        }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -310,7 +358,10 @@ fun AuthScreen(
                         val selected = gender == item
                         FilterChip(
                             selected = selected,
-                            onClick = { gender = item },
+                            onClick = {
+                                focusManager.clearFocus()
+                                gender = item
+                            },
                             label = {
                                 Text(
                                     text = item.label,
@@ -363,11 +414,27 @@ fun AuthScreen(
                 label = { Text("Alamat Email") },
                 placeholder = { Text("nama@email.com") },
                 leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                ),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = textFieldColors,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(emailBringIntoView)
+                    .onFocusEvent { state ->
+                        if (state.isFocused) {
+                            scope.launch {
+                                delay(220)
+                                emailBringIntoView.bringIntoView()
+                            }
+                        }
+                    }
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -390,23 +457,33 @@ fun AuthScreen(
                     }
                 },
                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { submitForm() }
+                ),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = textFieldColors,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(passwordBringIntoView)
+                    .onFocusEvent { state ->
+                        if (state.isFocused) {
+                            scope.launch {
+                                delay(220)
+                                passwordBringIntoView.bringIntoView()
+                            }
+                        }
+                    }
             )
 
             Spacer(modifier = Modifier.height(20.dp))
 
             Button(
-                onClick = {
-                    if (selectedTab == 0) {
-                        onSignIn(email, password)
-                    } else {
-                        onSignUp(email, password, name, gender, selectedAge, selectedCity)
-                    }
-                },
+                onClick = ::submitForm,
                 enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -435,5 +512,8 @@ fun AuthScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 12.dp)
         )
+
+        // Ruang ekstra di bawah agar kolom terakhir & tombol daftar selalu lega di atas keyboard
+        Spacer(modifier = Modifier.height(48.dp))
     }
 }
