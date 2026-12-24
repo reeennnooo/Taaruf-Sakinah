@@ -315,8 +315,9 @@ fun ChatScreen(
             }
 
             // Panel Khusus Pasangan Saling Cocok: Foto Calon + Hubungi Wali + Tentukan Waktu Nadzor + Nomor WA Wali
-            if (isMutualMatch) {
+            if (me.genderEnum != partner.genderEnum) {
                 ChatMutualNadzorPanel(
+                    isMutual = isMutualMatch,
                     me = me,
                     partner = partner,
                     nadzorInfo = nadzorInfo,

@@ -97,6 +97,9 @@ import id.sakinah.taaruf.ui.theme.WhatsAppGreenSoft
  *   serta menampilkan Nomor WA Wali perempuan setelah diminta atau setelah jadwal nadzor ditentukan.
  * - Untuk Akhwat (perempuan): menampilkan Foto Calon Ikhwan & info jadwal nadzor yang diajukan.
  */
+private const val LOCKED_NADZOR_MESSAGE =
+    "Fitur Hubungi Wali & Nadzor terbuka setelah Anda dan calon saling cocok."
+
 @Composable
 fun ChatMutualNadzorPanel(
     me: Profile,
@@ -107,7 +110,8 @@ fun ChatMutualNadzorPanel(
     onRequestWaliContact: () -> Unit,
     onSaveNadzorSchedule: (NadzorScheduleInput) -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isMutual: Boolean = true
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -153,7 +157,7 @@ fun ChatMutualNadzorPanel(
             },
             text = {
                 Text(
-                    text = "Setelah melihat foto calon pasangan (${partner.displayName(true)}), apakah Anda siap meminta nomor WhatsApp Wali untuk melanjutkan silaturahim ta'aruf / nadzor dengan penuh adab?",
+                    text = "Setelah melihat foto calon pasangan (${partner.displayName(isMutual)}), apakah Anda siap meminta nomor WhatsApp Wali untuk melanjutkan silaturahim ta'aruf / nadzor dengan penuh adab?",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SakinahTextSecondary
                 )
@@ -180,7 +184,7 @@ fun ChatMutualNadzorPanel(
 
     if (showNadzorSheet) {
         NadzorScheduleBottomSheet(
-            partnerName = partner.displayName(true),
+            partnerName = partner.displayName(isMutual),
             initialInfo = info,
             isSaving = isSaving,
             onDismiss = { showNadzorSheet = false },
@@ -278,7 +282,7 @@ fun ChatMutualNadzorPanel(
                     ) {
                         ProfilePhotoFrame(
                             photoUrl = partner.photoUrl,
-                            initials = partner.avatarInitials(isMutualMatch = true),
+                            initials = partner.avatarInitials(isMutualMatch = isMutual),
                             gender = partner.genderEnum,
                             width = 96.dp,
                             height = 118.dp,
@@ -294,7 +298,7 @@ fun ChatMutualNadzorPanel(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "${partner.displayName(true)}, ${partner.age} th",
+                                text = "${partner.displayName(isMutual)}, ${partner.age} th",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = SakinahTextPrimary,
                                 fontWeight = FontWeight.Bold,
@@ -310,15 +314,24 @@ fun ChatMutualNadzorPanel(
                                 overflow = TextOverflow.Ellipsis
                             )
 
+                            if (isIkhwanViewingAkhwat && !isMutual) {
+                                Text(
+                                    text = "Tombol Hubungi Wali & Nadzor aktif setelah Akhwat juga memilih Anda (saling cocok).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SakinahTextSecondary
+                                )
+                            }
                             if (isIkhwanViewingAkhwat) {
                                 // Tombol 1: Hubungi Wali
                                 Button(
                                     onClick = {
-                                        if (info.waliRequested && info.waliWhatsapp.isNotBlank()) {
+                                        if (!isMutual) {
+                                            onShowMessage(LOCKED_NADZOR_MESSAGE)
+                                        } else if (info.waliRequested && info.waliWhatsapp.isNotBlank()) {
                                             val waUrl = PhotoImageHelper.buildWaliWhatsappUrl(
                                                 waliWhatsapp = info.waliWhatsapp,
                                                 ikhwanName = me.name,
-                                                akhwatName = partner.displayName(true),
+                                                akhwatName = partner.displayName(isMutual),
                                                 nadzorInfo = info
                                             )
                                             if (!launchWhatsAppUrl(context, waUrl)) {
@@ -367,7 +380,9 @@ fun ChatMutualNadzorPanel(
 
                                 // Tombol 2: Tentukan Waktu Nadzor
                                 OutlinedButton(
-                                    onClick = { showNadzorSheet = true },
+                                    onClick = {
+                                        if (isMutual) showNadzorSheet = true else onShowMessage(LOCKED_NADZOR_MESSAGE)
+                                    },
                                     enabled = !isSaving && !isLoading,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
@@ -473,7 +488,7 @@ fun ChatMutualNadzorPanel(
                     }
 
                     // Kotak Nomor WA Wali Perempuan (muncul otomatis setelah Ikhwan meminta kontak wali / menentukan jadwal nadzor)
-                    if (isIkhwanViewingAkhwat && info.waliRequested) {
+                    if (isIkhwanViewingAkhwat && isMutual && info.waliRequested) {
                         if (info.waliWhatsapp.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -514,7 +529,7 @@ fun ChatMutualNadzorPanel(
                                                 val waUrl = PhotoImageHelper.buildWaliWhatsappUrl(
                                                     waliWhatsapp = info.waliWhatsapp,
                                                     ikhwanName = me.name,
-                                                    akhwatName = partner.displayName(true),
+                                                    akhwatName = partner.displayName(isMutual),
                                                     nadzorInfo = info
                                                 )
                                                 if (!launchWhatsAppUrl(context, waUrl)) {
