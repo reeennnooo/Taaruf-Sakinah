@@ -300,6 +300,104 @@ function connectDb(array $config): PDO {
 }
 
 // -----------------------------------------------------------------------------
+// 2B. AUTO-MIGRASI SKEMA DATABASE (IDEMPOTEN & BERBASIS VERSI)
+// -----------------------------------------------------------------------------
+
+const SCHEMA_VERSION = '2026_12_23_003_photo_wali_nadzor';
+
+function getSchemaMigrations(): array {
+    return [
+        '2026_12_23_001_super_admin' => [
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS role ENUM('user', 'super_admin') NOT NULL DEFAULT 'user' AFTER name",
+        ],
+        '2026_12_23_002_chat_tiers_moderation' => [
+            "ALTER TABLE profiles MODIFY COLUMN plan_tier ENUM('free', 'member_50', 'member_100', 'member', 'vip') NOT NULL DEFAULT 'free'",
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS chat_warning_count TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER plan_tier",
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_chat_blocked TINYINT(1) NOT NULL DEFAULT 0 AFTER chat_warning_count",
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS chat_blocked_reason VARCHAR(255) NOT NULL DEFAULT '' AFTER is_chat_blocked",
+            "ALTER TABLE payment_orders MODIFY COLUMN target_tier ENUM('member_50', 'member_100', 'member', 'vip') NOT NULL",
+        ],
+        '2026_12_23_003_photo_wali_nadzor' => [
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS photo_url MEDIUMTEXT NULL AFTER chat_blocked_reason",
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS wali_name VARCHAR(100) NOT NULL DEFAULT '' AFTER photo_url",
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS wali_whatsapp VARCHAR(30) NOT NULL DEFAULT '' AFTER wali_name",
+            "CREATE TABLE IF NOT EXISTS nadzor_requests (
+                id CHAR(36) NOT NULL,
+                ikhwan_id CHAR(36) NOT NULL,
+                akhwat_id CHAR(36) NOT NULL,
+                wali_requested TINYINT(1) NOT NULL DEFAULT 0,
+                nadzor_day VARCHAR(20) NOT NULL DEFAULT '',
+                nadzor_date TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                nadzor_month VARCHAR(20) NOT NULL DEFAULT '',
+                nadzor_year SMALLINT UNSIGNED NOT NULL DEFAULT 2026,
+                nadzor_time VARCHAR(20) NOT NULL DEFAULT '',
+                notes TEXT NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_nadzor_pair (ikhwan_id, akhwat_id),
+                KEY idx_nadzor_ikhwan (ikhwan_id),
+                KEY idx_nadzor_akhwat (akhwat_id),
+                CONSTRAINT fk_nadzor_ikhwan
+                    FOREIGN KEY (ikhwan_id) REFERENCES profiles (id) ON DELETE CASCADE,
+                CONSTRAINT fk_nadzor_akhwat
+                    FOREIGN KEY (akhwat_id) REFERENCES profiles (id) ON DELETE CASCADE,
+                CONSTRAINT chk_nadzor_no_self CHECK (ikhwan_id <> akhwat_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ],
+    ];
+}
+
+function ensureSchemaMigrations(PDO $pdo, array $config): void {
+    $dbName = preg_replace('/[^a-zA-Z0-9_]/', '_', (string) ($config['db_name'] ?? 'sakinah')) ?? 'sakinah';
+    $markerFile = rtrim(sys_get_temp_dir(), '/\\') . '/sakinah_schema_' . $dbName . '.ver';
+
+    if (is_file($markerFile) && is_readable($markerFile)) {
+        $cached = trim((string) @file_get_contents($markerFile));
+        if ($cached === SCHEMA_VERSION) {
+            return;
+        }
+    }
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version VARCHAR(100) NOT NULL,
+            applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (version)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    $applied = [];
+    $rows = $pdo->query('SELECT version FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN);
+    if (is_array($rows)) {
+        foreach ($rows as $v) {
+            $applied[(string) $v] = true;
+        }
+    }
+
+    $insertStmt = $pdo->prepare('INSERT IGNORE INTO schema_migrations (version, applied_at) VALUES (?, UTC_TIMESTAMP())');
+    foreach (getSchemaMigrations() as $version => $statements) {
+        if (isset($applied[$version])) {
+            continue;
+        }
+        foreach ($statements as $sql) {
+            try {
+                $pdo->exec($sql);
+            } catch (PDOException $e) {
+                $errCode = (int) ($e->errorInfo[1] ?? 0);
+                // 1060 = Duplicate column name, 1050 = Table already exists, 1061 = Duplicate key name
+                if (!in_array($errCode, [1050, 1060, 1061], true)) {
+                    throw $e;
+                }
+            }
+        }
+        $insertStmt->execute([$version]);
+    }
+
+    @file_put_contents($markerFile, SCHEMA_VERSION);
+}
+
+// -----------------------------------------------------------------------------
 // 3. PEMBANTU AUTENTIKASI & ATURAN DOMAIN
 // -----------------------------------------------------------------------------
 
@@ -585,6 +683,7 @@ function curlJsonRequest(string $method, string $url, array $headers, ?array $bo
 try {
     $config = loadConfig();
     $pdo = connectDb($config);
+    ensureSchemaMigrations($pdo, $config);
 
     $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
     $route = trim((string) ($_GET['route'] ?? ''), '/');
@@ -598,11 +697,12 @@ try {
     if ($route === '' || $route === 'health') {
         $dbCheck = $pdo->query('SELECT COUNT(*) FROM profiles')->fetchColumn();
         respond([
-            'status'      => 'ok',
-            'service'     => 'sakinah-cpanel-api',
-            'database'    => 'connected',
-            'profiles'    => (int) $dbCheck,
-            'server_time' => gmdate('Y-m-d\TH:i:s\Z'),
+            'status'         => 'ok',
+            'service'        => 'sakinah-cpanel-api',
+            'database'       => 'connected',
+            'schema_version' => SCHEMA_VERSION,
+            'profiles'       => (int) $dbCheck,
+            'server_time'    => gmdate('Y-m-d\TH:i:s\Z'),
         ]);
     }
 
