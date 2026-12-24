@@ -9,6 +9,7 @@ import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
 import id.sakinah.taaruf.data.model.NadzorInfo
 import id.sakinah.taaruf.data.model.NadzorScheduleInput
+import id.sakinah.taaruf.data.model.PhotoRequestsData
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -56,6 +57,15 @@ interface SakinahRepository {
     // Permintaan Nomor WA Wali & Penjadwalan Nadzor (khusus Saling Cocok)
     suspend fun fetchNadzorInfo(partnerId: String): NadzorInfo
     suspend fun saveNadzorAndRequestWali(partnerId: String, input: NadzorScheduleInput): NadzorInfo
+
+    /** Daftar permintaan izin melihat foto (masuk untuk saya & keluar dari saya). */
+    suspend fun fetchPhotoRequests(): PhotoRequestsData
+
+    /** Meminta izin kepada [ownerId] agar foto yang sudah diunggah boleh dilihat. */
+    suspend fun requestPhotoAccess(ownerId: String)
+
+    /** Pemilik foto menyetujui atau menolak permintaan melihat foto. */
+    suspend fun respondPhotoRequest(requestId: String, approve: Boolean)
 
     // Moderasi (Blokir & Lapor)
     suspend fun blockUser(targetUserId: String)

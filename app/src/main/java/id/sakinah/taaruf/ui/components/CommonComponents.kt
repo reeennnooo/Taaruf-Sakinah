@@ -192,7 +192,8 @@ fun ProfileAvatarCircle(
     size: Dp = 54.dp,
     photoUrl: String = "",
     onClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hiddenPhoto: Boolean = false
 ) {
     val bitmap = rememberProfileImageBitmap(photoUrl)
     val gradient = if (gender == Gender.AKHWAT) {
@@ -223,6 +224,8 @@ fun ProfileAvatarCircle(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (hiddenPhoto) {
+            PhotoSilhouette(gender = gender, modifier = Modifier.fillMaxSize())
         } else {
             Text(
                 text = initials,
@@ -242,7 +245,9 @@ fun ProfilePhotoFrame(
     width: Dp = 96.dp,
     height: Dp = 116.dp,
     onClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hiddenPhoto: Boolean = false,
+    hiddenCaption: String = "Foto disembunyikan"
 ) {
     val bitmap = rememberProfileImageBitmap(photoUrl)
     val gradient = if (gender == Gender.AKHWAT) {
@@ -295,6 +300,14 @@ fun ProfilePhotoFrame(
                     )
                 }
             }
+        } else if (hiddenPhoto) {
+            PhotoSilhouette(gender = gender, modifier = Modifier.fillMaxSize())
+            SilhouetteCaption(
+                text = hiddenCaption,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+            )
         } else {
             Column(
                 modifier = Modifier.padding(8.dp),

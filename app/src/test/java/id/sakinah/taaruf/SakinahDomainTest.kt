@@ -6,6 +6,7 @@ import id.sakinah.taaruf.data.model.CiriKarakter
 import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.NadzorInfo
 import id.sakinah.taaruf.data.model.NadzorScheduleInput
+import id.sakinah.taaruf.data.model.PhotoAccess
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.QaAgama
@@ -673,7 +674,9 @@ class SakinahDomainTest {
         assertEquals(fakeIkhwanPhoto, ikhwan.photoUrl)
 
         val khadijahInExplore = repo.fetchExploreCandidates().first { it.id == akhwat.id }
-        assertEquals(fakeAkhwatPhoto, khadijahInExplore.photoUrl)
+        assertEquals("", khadijahInExplore.photoUrl)
+        assertEquals(PhotoAccess.NONE, khadijahInExplore.photoAccess)
+        assertTrue(khadijahInExplore.photoAvailable)
         assertTrue(khadijahInExplore.hasWaliContact)
         assertEquals("", khadijahInExplore.waliWhatsapp)
         assertEquals("", khadijahInExplore.waliName)
@@ -724,6 +727,86 @@ class SakinahDomainTest {
         val akhwatView = repo.fetchNadzorInfo(ikhwan.id)
         assertTrue(akhwatView.waliRequested)
         assertEquals("Ahad, 18 Mei 2026 • Pukul 10:00 WIB", akhwatView.formattedSchedule())
+    }
+
+    @Test
+    fun demoPhotoAccessFlow_hidesPhotoUntilOwnerApproves() = runBlocking {
+        val repo = DemoSakinahRepository()
+        val photo = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/"
+        val akhwat = repo.signUp(
+            SignUpInput(
+                email = "aisyah.foto@contoh.id", password = "password123", name = "Aisyah Foto",
+                gender = Gender.AKHWAT, age = 23, city = "Depok", photoUrl = photo,
+                waliName = "Bapak Umar", waliWhatsapp = "081311112222"
+            )
+        )
+        val ikhwan = repo.signUp(
+            SignUpInput(
+                email = "umar.foto@contoh.id", password = "password123", name = "Umar Foto",
+                gender = Gender.IKHWAN, age = 28, city = "Depok", photoUrl = photo
+            )
+        )
+        assertEquals(photo, ikhwan.photoUrl)
+
+        val hidden = repo.fetchExploreCandidates().first { it.id == akhwat.id }
+        assertEquals("", hidden.photoUrl)
+        assertEquals(PhotoAccess.NONE, hidden.photoAccess)
+        assertTrue(hidden.canRequestPhoto)
+        assertFalse(hidden.hasPhoto)
+
+        repo.requestPhotoAccess(akhwat.id)
+        val pending = repo.fetchExploreCandidates().first { it.id == akhwat.id }
+        assertEquals(PhotoAccess.PENDING, pending.photoAccess)
+        assertEquals("", pending.photoUrl)
+        assertEquals(1, repo.fetchPhotoRequests().outgoing.size)
+
+        repo.signIn("aisyah.foto@contoh.id", "password123")
+        val incoming = repo.fetchPhotoRequests().incoming
+        assertEquals(1, incoming.size)
+        assertEquals(PhotoAccess.PENDING, incoming.first().status)
+        repo.respondPhotoRequest(incoming.first().id, approve = true)
+
+        repo.signIn("umar.foto@contoh.id", "password123")
+        val granted = repo.fetchExploreCandidates().first { it.id == akhwat.id }
+        assertEquals(PhotoAccess.GRANTED, granted.photoAccess)
+        assertEquals(photo, granted.photoUrl)
+
+        // Akhwat menolak -> foto kembali tersembunyi, lalu bisa mengajukan lagi
+        repo.signIn("aisyah.foto@contoh.id", "password123")
+        repo.respondPhotoRequest(repo.fetchPhotoRequests().incoming.first().id, approve = false)
+        repo.signIn("umar.foto@contoh.id", "password123")
+        val declined = repo.fetchExploreCandidates().first { it.id == akhwat.id }
+        assertEquals(PhotoAccess.DECLINED, declined.photoAccess)
+        assertEquals("", declined.photoUrl)
+        repo.requestPhotoAccess(akhwat.id)
+        assertEquals(PhotoAccess.PENDING, repo.fetchExploreCandidates().first { it.id == akhwat.id }.photoAccess)
+    }
+
+    @Test
+    fun demoPhotoAccess_rejectsSameGenderRequest() = runBlocking {
+        val repo = DemoSakinahRepository()
+        val a = repo.signUp(
+            SignUpInput(
+                email = "ikhwan.a@contoh.id", password = "password123", name = "Ikhwan A",
+                gender = Gender.IKHWAN, age = 26, city = "Bogor", photoUrl = "data:image/jpeg;base64,/9j/4AAQ"
+            )
+        )
+        val b = repo.signUp(
+            SignUpInput(
+                email = "ikhwan.b@contoh.id", password = "password123", name = "Ikhwan B",
+                gender = Gender.IKHWAN, age = 27, city = "Bogor", photoUrl = "data:image/jpeg;base64,/9j/4AAQ"
+            )
+        )
+        repo.signIn("ikhwan.a@contoh.id", "password123")
+        try {
+            repo.requestPhotoAccess(b.id)
+            fail("Seharusnya ditolak untuk sesama jenis")
+        } catch (_: IllegalStateException) {
+            // Diharapkan ditolak
+        } catch (_: IllegalArgumentException) {
+            // Diharapkan ditolak
+        }
+        assertTrue(a.id != b.id)
     }
 
     @Test

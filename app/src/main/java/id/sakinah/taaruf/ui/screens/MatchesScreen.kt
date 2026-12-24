@@ -50,6 +50,7 @@ import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.MatchSummary
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
+import id.sakinah.taaruf.ui.components.PhotoAccessControl
 import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.SakinahCard
@@ -303,6 +304,7 @@ private fun MatchItemCard(
                 gender = profile.genderEnum,
                 size = 56.dp,
                 photoUrl = profile.photoUrl,
+                hiddenPhoto = !profile.hasPhoto,
                 onClick = if (profile.hasPhoto) {
                     { showPhotoPreview = true }
                 } else null
@@ -323,6 +325,10 @@ private fun MatchItemCard(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 LastActiveStatusRow(lastActiveIso = profile.lastActiveAt)
+                PhotoAccessControl(
+                    profile = profile,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = listOfNotNull(

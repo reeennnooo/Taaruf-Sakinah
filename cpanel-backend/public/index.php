@@ -187,7 +187,14 @@ function sanitizeWhatsappNumber(mixed $raw): string {
     return substr($cleaned, 0, 24);
 }
 
+/**
+ * $includeWaliSecret = true hanya untuk pemilik profil sendiri atau Super Admin.
+ * Pada kasus itu foto asli & kontak wali ikut dikirim. Untuk pengguna lain foto
+ * disembunyikan (siluet) sampai pemilik foto menyetujui permintaan melihat foto
+ * (lihat attachPhotoAccess()).
+ */
 function formatProfileRow(array $row, bool $includeWaliSecret = false): array {
+    $rawPhoto = trim((string) ($row['photo_url'] ?? ''));
     $rawWaliWa = trim((string) ($row['wali_whatsapp'] ?? ''));
     $rawWaliName = trim((string) ($row['wali_name'] ?? ''));
     return [
@@ -213,12 +220,79 @@ function formatProfileRow(array $row, bool $includeWaliSecret = false): array {
         'chat_warning_count'         => (int) ($row['chat_warning_count'] ?? 0),
         'is_chat_blocked'            => ((int) ($row['is_chat_blocked'] ?? 0)) === 1,
         'chat_blocked_reason'        => (string) ($row['chat_blocked_reason'] ?? ''),
-        'photo_url'                  => (string) ($row['photo_url'] ?? ''),
+        'photo_url'                  => $includeWaliSecret ? $rawPhoto : '',
+        'has_photo'                  => $rawPhoto !== '',
+        'photo_access'               => $includeWaliSecret ? 'granted' : 'none',
         'has_wali_contact'           => $rawWaliWa !== '',
         'wali_name'                  => $includeWaliSecret ? $rawWaliName : '',
         'wali_whatsapp'              => $includeWaliSecret ? $rawWaliWa : '',
         'created_at'                 => toIsoUtc($row['created_at'] ?? null),
     ];
+}
+
+/**
+ * Mengisi status izin foto (photo_access) & membuka foto asli hanya untuk profil
+ * yang pemiliknya sudah menyetujui permintaan $viewerId.
+ * Nilai photo_access: granted | pending | declined | none | unavailable
+ *
+ * @param array<int, array> $profiles hasil formatProfileRow() tanpa rahasia
+ */
+function attachPhotoAccess(PDO $pdo, array $profiles, string $viewerId): array {
+    $ids = [];
+    foreach ($profiles as $pr) {
+        if (isset($pr['id']) && (string) $pr['id'] !== $viewerId) {
+            $ids[] = (string) $pr['id'];
+        }
+    }
+    if ($ids === []) {
+        return $profiles;
+    }
+    $ids = array_values(array_unique($ids));
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $pdo->prepare(
+        "SELECT r.owner_id, r.status, p.photo_url
+         FROM photo_access_requests r
+         INNER JOIN profiles p ON p.id = r.owner_id
+         WHERE r.requester_id = ? AND r.owner_id IN ($in)"
+    );
+    $stmt->execute(array_merge([$viewerId], $ids));
+    $byOwner = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $byOwner[(string) $row['owner_id']] = $row;
+    }
+    foreach ($profiles as $i => $pr) {
+        $pid = (string) ($pr['id'] ?? '');
+        if ($pid === '' || $pid === $viewerId) {
+            continue;
+        }
+        if (empty($pr['has_photo'])) {
+            $profiles[$i]['photo_access'] = 'unavailable';
+            continue;
+        }
+        $status = $byOwner[$pid]['status'] ?? null;
+        if ($status === 'approved') {
+            $profiles[$i]['photo_access'] = 'granted';
+            $profiles[$i]['photo_url'] = (string) ($byOwner[$pid]['photo_url'] ?? '');
+        } elseif ($status === 'pending') {
+            $profiles[$i]['photo_access'] = 'pending';
+        } elseif ($status === 'declined') {
+            $profiles[$i]['photo_access'] = 'declined';
+        } else {
+            $profiles[$i]['photo_access'] = 'none';
+        }
+    }
+    return $profiles;
+}
+
+function maskPersonName(string $name): string {
+    $parts = preg_split('/\s+/u', trim($name)) ?: [];
+    $initials = [];
+    foreach ($parts as $part) {
+        if ($part !== '') {
+            $initials[] = mb_strtoupper(mb_substr($part, 0, 1)) . '.';
+        }
+    }
+    return $initials === [] ? 'Calon' : implode(' ', $initials);
 }
 
 function formatMessageRow(array $row): array {
@@ -303,7 +377,7 @@ function connectDb(array $config): PDO {
 // 2B. AUTO-MIGRASI SKEMA DATABASE (IDEMPOTEN & BERBASIS VERSI)
 // -----------------------------------------------------------------------------
 
-const SCHEMA_VERSION = '2026_12_23_003_photo_wali_nadzor';
+const SCHEMA_VERSION = '2026_12_24_004_photo_access_requests';
 
 function getSchemaMigrations(): array {
     return [
@@ -343,6 +417,24 @@ function getSchemaMigrations(): array {
                 CONSTRAINT fk_nadzor_akhwat
                     FOREIGN KEY (akhwat_id) REFERENCES profiles (id) ON DELETE CASCADE,
                 CONSTRAINT chk_nadzor_no_self CHECK (ikhwan_id <> akhwat_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ],
+        '2026_12_24_004_photo_access_requests' => [
+            "CREATE TABLE IF NOT EXISTS photo_access_requests (
+                id CHAR(36) NOT NULL,
+                requester_id CHAR(36) NOT NULL,
+                owner_id CHAR(36) NOT NULL,
+                status ENUM('pending', 'approved', 'declined') NOT NULL DEFAULT 'pending',
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_photo_access_pair (requester_id, owner_id),
+                KEY idx_photo_access_owner (owner_id, status),
+                CONSTRAINT fk_photo_access_requester
+                    FOREIGN KEY (requester_id) REFERENCES profiles (id) ON DELETE CASCADE,
+                CONSTRAINT fk_photo_access_owner
+                    FOREIGN KEY (owner_id) REFERENCES profiles (id) ON DELETE CASCADE,
+                CONSTRAINT chk_photo_access_no_self CHECK (requester_id <> owner_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ],
     ];
@@ -1083,7 +1175,7 @@ try {
         $stmt->execute([$opposite, $meId, $meId, $meId, $meId]);
         $rows = $stmt->fetchAll();
 
-        $candidates = array_map('formatProfileRow', $rows);
+        $candidates = attachPhotoAccess($pdo, array_map('formatProfileRow', $rows), $meId);
         respond($candidates);
     }
 
@@ -1213,11 +1305,12 @@ try {
             $notesByTarget[(string) $nRow['target_user_id']] = formatPrivateNoteRow($nRow);
         }
 
+        $matchProfiles = attachPhotoAccess($pdo, array_map('formatProfileRow', $rows), $meId);
         $result = [];
-        foreach ($rows as $row) {
+        foreach ($rows as $idx => $row) {
             $targetId = (string) $row['to_user_id'];
             $result[] = [
-                'profile'   => formatProfileRow($row),
+                'profile'   => $matchProfiles[$idx],
                 'is_mutual' => ((int) $row['is_mutual']) === 1,
                 'liked_at'  => toIsoUtc($row['liked_at'] ?? null),
                 'note'      => $notesByTarget[$targetId] ?? null,
@@ -1297,6 +1390,7 @@ try {
             if (!$profile) {
                 continue;
             }
+            $profile = attachPhotoAccess($pdo, [$profile], $meId)[0];
             $lastStmt = $pdo->prepare(
                 'SELECT content, sender_id, created_at FROM messages
                  WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
@@ -1636,6 +1730,125 @@ try {
             'notes'            => $finalNotes,
             'updated_at'       => gmdate('Y-m-d\TH:i:s\Z'),
         ]);
+    }
+
+    // ---- IZIN LIHAT FOTO: DAFTAR (masuk & keluar) ----
+    if ($route === 'photo-requests' && $method === 'GET') {
+        $inStmt = $pdo->prepare(
+            'SELECT r.id, r.status, r.created_at, r.updated_at,
+                    p.id AS peer_id, p.name, p.gender, p.age, p.city, p.hide_full_name_until_match,
+                    EXISTS(SELECT 1 FROM likes a WHERE a.from_user_id = p.id AND a.to_user_id = ?) AND
+                    EXISTS(SELECT 1 FROM likes b WHERE b.from_user_id = ? AND b.to_user_id = p.id) AS is_mutual
+             FROM photo_access_requests r
+             INNER JOIN profiles p ON p.id = r.requester_id
+             WHERE r.owner_id = ?
+             ORDER BY (r.status = \'pending\') DESC, r.updated_at DESC
+             LIMIT 100'
+        );
+        $inStmt->execute([$meId, $meId, $meId]);
+        $incoming = [];
+        foreach ($inStmt->fetchAll() as $row) {
+            $hide = ((int) $row['hide_full_name_until_match']) === 1 && ((int) $row['is_mutual']) !== 1;
+            $incoming[] = [
+                'id'           => (string) $row['id'],
+                'peer_id'      => (string) $row['peer_id'],
+                'peer_name'    => $hide ? maskPersonName((string) $row['name']) : (string) $row['name'],
+                'peer_gender'  => (string) $row['gender'],
+                'peer_age'     => (int) $row['age'],
+                'peer_city'    => (string) $row['city'],
+                'status'       => (string) $row['status'],
+                'created_at'   => toIsoUtc($row['created_at'] ?? null),
+                'updated_at'   => toIsoUtc($row['updated_at'] ?? null),
+            ];
+        }
+
+        $outStmt = $pdo->prepare(
+            'SELECT r.id, r.status, r.created_at, r.updated_at,
+                    p.id AS peer_id, p.name, p.gender, p.age, p.city, p.hide_full_name_until_match,
+                    EXISTS(SELECT 1 FROM likes a WHERE a.from_user_id = p.id AND a.to_user_id = ?) AND
+                    EXISTS(SELECT 1 FROM likes b WHERE b.from_user_id = ? AND b.to_user_id = p.id) AS is_mutual
+             FROM photo_access_requests r
+             INNER JOIN profiles p ON p.id = r.owner_id
+             WHERE r.requester_id = ?
+             ORDER BY r.updated_at DESC
+             LIMIT 100'
+        );
+        $outStmt->execute([$meId, $meId, $meId]);
+        $outgoing = [];
+        foreach ($outStmt->fetchAll() as $row) {
+            $hide = ((int) $row['hide_full_name_until_match']) === 1 && ((int) $row['is_mutual']) !== 1;
+            $outgoing[] = [
+                'id'           => (string) $row['id'],
+                'peer_id'      => (string) $row['peer_id'],
+                'peer_name'    => $hide ? maskPersonName((string) $row['name']) : (string) $row['name'],
+                'peer_gender'  => (string) $row['gender'],
+                'peer_age'     => (int) $row['age'],
+                'peer_city'    => (string) $row['city'],
+                'status'       => (string) $row['status'],
+                'created_at'   => toIsoUtc($row['created_at'] ?? null),
+                'updated_at'   => toIsoUtc($row['updated_at'] ?? null),
+            ];
+        }
+        respond(['incoming' => $incoming, 'outgoing' => $outgoing]);
+    }
+
+    // ---- IZIN LIHAT FOTO: AJUKAN PERMINTAAN ----
+    if ($route === 'photo-requests/create' && $method === 'POST') {
+        $body = readJsonBody();
+        $ownerId = trim((string) ($body['owner_id'] ?? ''));
+        if ($ownerId === '' || $ownerId === $meId) {
+            respondError('Calon pasangan tidak valid.', 400);
+        }
+        $me = fetchProfileById($pdo, $meId);
+        $owner = fetchProfileById($pdo, $ownerId);
+        if (!$me || !$owner || $owner['role'] === 'super_admin' || $me['gender'] === $owner['gender']) {
+            respondError('Permintaan foto hanya dapat diajukan kepada calon lawan jenis.', 400);
+        }
+        if (isBlockedBetween($pdo, $meId, $ownerId)) {
+            respondError('Permintaan tidak dapat diproses.', 403);
+        }
+        if (empty($owner['has_photo'])) {
+            respondError('Calon pasangan belum mengunggah foto.', 400);
+        }
+
+        $exStmt = $pdo->prepare('SELECT id, status FROM photo_access_requests WHERE requester_id = ? AND owner_id = ? LIMIT 1');
+        $exStmt->execute([$meId, $ownerId]);
+        $existing = $exStmt->fetch();
+        if ($existing) {
+            if ($existing['status'] === 'declined') {
+                $upd = $pdo->prepare("UPDATE photo_access_requests SET status = 'pending', updated_at = UTC_TIMESTAMP() WHERE id = ?");
+                $upd->execute([(string) $existing['id']]);
+                respond(['id' => (string) $existing['id'], 'status' => 'pending']);
+            }
+            respond(['id' => (string) $existing['id'], 'status' => (string) $existing['status']]);
+        }
+        $newId = generateUuidV4();
+        $ins = $pdo->prepare(
+            "INSERT INTO photo_access_requests (id, requester_id, owner_id, status, created_at, updated_at)
+             VALUES (?, ?, ?, 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP())"
+        );
+        $ins->execute([$newId, $meId, $ownerId]);
+        respond(['id' => $newId, 'status' => 'pending']);
+    }
+
+    // ---- IZIN LIHAT FOTO: SETUJUI / TOLAK (oleh pemilik foto) ----
+    if ($route === 'photo-requests/respond' && $method === 'POST') {
+        $body = readJsonBody();
+        $requestId = trim((string) ($body['request_id'] ?? ''));
+        $approve = filter_var($body['approve'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($requestId === '') {
+            respondError('Permintaan tidak ditemukan.', 400);
+        }
+        $find = $pdo->prepare('SELECT id, owner_id FROM photo_access_requests WHERE id = ? LIMIT 1');
+        $find->execute([$requestId]);
+        $reqRow = $find->fetch();
+        if (!$reqRow || (string) $reqRow['owner_id'] !== $meId) {
+            respondError('Permintaan tidak ditemukan.', 404);
+        }
+        $newStatus = $approve ? 'approved' : 'declined';
+        $upd = $pdo->prepare('UPDATE photo_access_requests SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?');
+        $upd->execute([$newStatus, $requestId]);
+        respond(['id' => $requestId, 'status' => $newStatus]);
     }
 
     // ---- BLOCKS: LIST ----

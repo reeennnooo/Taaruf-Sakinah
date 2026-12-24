@@ -65,6 +65,7 @@ import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.ui.components.CompatibilityBadge
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
+import id.sakinah.taaruf.ui.components.PhotoAccessControl
 import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.PlanTierBadge
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
@@ -464,6 +465,7 @@ private fun ExploreCandidateCard(
                 gender = candidate.genderEnum,
                 size = 64.dp,
                 photoUrl = candidate.photoUrl,
+                hiddenPhoto = !candidate.hasPhoto,
                 onClick = if (candidate.hasPhoto) {
                     { showPhotoPreview = true }
                 } else null
@@ -487,6 +489,10 @@ private fun ExploreCandidateCard(
                 Spacer(modifier = Modifier.height(3.dp))
                 // Status terakhir dilihat tepat di bawah nama peserta
                 LastActiveStatusRow(lastActiveIso = candidate.lastActiveAt)
+                PhotoAccessControl(
+                    profile = candidate,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
 
                 if (candidate.hideFullNameUntilMatch) {
                     Spacer(modifier = Modifier.height(2.dp))

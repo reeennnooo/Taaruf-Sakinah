@@ -9,7 +9,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import id.sakinah.taaruf.data.update.AppUpdateNotificationHelper
+import id.sakinah.taaruf.data.update.PhotoAccessNotificationHelper
+import id.sakinah.taaruf.ui.components.LocalPhotoAccessActions
+import id.sakinah.taaruf.ui.components.PhotoAccessActions
+import kotlinx.coroutines.launch
 import id.sakinah.taaruf.ui.screens.SakinahRootScreen
 import id.sakinah.taaruf.ui.state.SakinahViewModel
 import id.sakinah.taaruf.ui.theme.SakinahTheme
@@ -32,12 +40,33 @@ class MainActivity : ComponentActivity() {
         handleUpdateIntent(intent)
 
         val app = application as SakinahApp
+
+        // Notifikasi sistem untuk permohonan / jawaban izin melihat foto
+        lifecycleScope.launch {
+            viewModel.photoEvents.collect { event ->
+                PhotoAccessNotificationHelper.show(
+                    context = applicationContext,
+                    notificationId = event.id,
+                    title = event.title,
+                    text = event.text
+                )
+            }
+        }
+
         setContent {
             SakinahTheme {
-                SakinahRootScreen(
-                    viewModel = viewModel,
-                    updateManager = app.updateManager
-                )
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
+                CompositionLocalProvider(
+                    LocalPhotoAccessActions provides PhotoAccessActions(
+                        onRequest = viewModel::requestPhotoAccess,
+                        busyIds = state.photoActionIds
+                    )
+                ) {
+                    SakinahRootScreen(
+                        viewModel = viewModel,
+                        updateManager = app.updateManager
+                    )
+                }
             }
         }
     }
@@ -49,6 +78,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleUpdateIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(PhotoAccessNotificationHelper.EXTRA_OPEN_PHOTO_REQUESTS, false) == true) {
+            viewModel.openPhotoRequestsSheet()
+        }
         if (intent?.getBooleanExtra(AppUpdateNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
             viewModel.openUpdateDialog()
         }

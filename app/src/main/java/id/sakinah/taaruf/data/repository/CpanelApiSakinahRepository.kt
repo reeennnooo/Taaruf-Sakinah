@@ -12,6 +12,7 @@ import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
 import id.sakinah.taaruf.data.model.NadzorInfo
 import id.sakinah.taaruf.data.model.NadzorScheduleInput
+import id.sakinah.taaruf.data.model.PhotoRequestsData
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -454,6 +455,24 @@ class CpanelApiSakinahRepository(
         }.toString()
         val raw = apiClient.postJson("nadzor/save", body, requireAuth = true)
         return json.decodeFromString<NadzorInfo>(raw)
+    }
+
+    override suspend fun fetchPhotoRequests(): PhotoRequestsData {
+        val raw = apiClient.getJson(route = "photo-requests", requireAuth = true)
+        return json.decodeFromString<PhotoRequestsData>(raw)
+    }
+
+    override suspend fun requestPhotoAccess(ownerId: String) {
+        val body = buildJsonObject { put("owner_id", ownerId) }.toString()
+        apiClient.postJson("photo-requests/create", body, requireAuth = true)
+    }
+
+    override suspend fun respondPhotoRequest(requestId: String, approve: Boolean) {
+        val body = buildJsonObject {
+            put("request_id", requestId)
+            put("approve", approve)
+        }.toString()
+        apiClient.postJson("photo-requests/respond", body, requireAuth = true)
     }
 
     companion object {

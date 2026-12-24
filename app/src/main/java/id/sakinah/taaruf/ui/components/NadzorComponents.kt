@@ -289,7 +289,17 @@ fun ChatMutualNadzorPanel(
                             onClick = if (partner.hasPhoto) {
                                 { showPhotoPreview = true }
                             } else {
-                                { onShowMessage("Calon pasangan belum mengunggah foto profil.") }
+                                {
+                                    onShowMessage(
+                                        if (partner.canRequestPhoto) {
+                                            "Foto disembunyikan. Ketuk tombol \"Minta Izin Lihat Foto\" agar beliau dapat memberi izin."
+                                        } else if (partner.isPhotoPending) {
+                                            "Permohonan Anda sedang menunggu persetujuan."
+                                        } else {
+                                            "Calon pasangan belum mengunggah foto profil."
+                                        }
+                                    )
+                                }
                             }
                         )
 
@@ -314,6 +324,7 @@ fun ChatMutualNadzorPanel(
                                 overflow = TextOverflow.Ellipsis
                             )
 
+                            PhotoAccessControl(profile = partner)
                             if (isIkhwanViewingAkhwat && !isMutual) {
                                 Text(
                                     text = "Tombol Hubungi Wali & Nadzor aktif setelah Akhwat juga memilih Anda (saling cocok).",

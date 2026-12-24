@@ -46,6 +46,12 @@
    - Mendukung **Ganti Kata Sandi Super Admin** langsung dari Panel Super Admin (`POST /auth/change-password`, mencabut sesi perangkat lain otomatis).
    - Memantau & menindaklanjuti **Laporan Moderasi** serta **Riwayat Pembayaran** lintas peserta (sementara catatan istikharah pribadi `private_notes` tetap terjaga rahasia khusus pemiliknya).
 
+ 7. **Privasi Foto & Izin Lihat Foto**
+    - Foto yang diunggah **tidak langsung terlihat**: Ikhwan awalnya melihat **siluet wanita berjilbab**, Akhwat melihat **siluet laki-laki**.
+    - Di dekat foto tersedia tombol **Minta Izin Lihat Foto** (Jelajahi, Cocok, biodata, dan panel Nadzor di obrolan).
+    - Pemilik foto menerima **notifikasi** (ikon lonceng berlencana di bilah atas + notifikasi sistem Android) lalu dapat **Izinkan**, **Tolak**, atau **Cabut Izin**.
+    - Pembatasan ditegakkan **di sisi server** (cPanel & Supabase), sehingga foto tidak pernah dikirim ke pengguna yang belum diizinkan. Aplikasi memeriksa permintaan baru secara berkala (sekitar 45 detik) selama aplikasi terbuka.
+
 ---
 
 ## Panduan Konfigurasi Backend cPanel (Aktif Bawaan)
@@ -79,6 +85,8 @@ Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui P
    WHERE u.email = 'admin@sakinah.id';
    ```
 4. Masuk kembali dengan akun tersebut di aplikasi Sakinah — aplikasi akan otomatis menampilkan **Panel Super Admin** berisi seluruh data peserta ta'aruf, biodata 4 bagian lengkap, foto & WA Wali, kontrol buka blokir obrolan, laporan moderasi, dan riwayat pembayaran.
+
+> Untuk **Supabase**, jalankan juga [`supabase/sakinah-photo-access-migration.sql`](supabase/sakinah-photo-access-migration.sql) agar privasi foto & izin lihat foto aktif.
 
 ### Override URL di Proyek Android (`local.properties`)
 Secara bawaan `app/build.gradle.kts` otomatis mengarah ke `https://tokobukusahabatnabi.web-id.id/sakinah-api`. Jika ingin mengganti URL backend atau mencoba Mode Demo Lokal, salin [`local.properties.example`](local.properties.example) menjadi `local.properties`:

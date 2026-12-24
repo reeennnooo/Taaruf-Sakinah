@@ -385,6 +385,7 @@ fun FullBiodataBottomSheet(
                     gender = profile.genderEnum,
                     size = 60.dp,
                     photoUrl = profile.photoUrl,
+                    hiddenPhoto = !profile.hasPhoto,
                     onClick = if (profile.hasPhoto) {
                         { showPhotoPreview = true }
                     } else null
@@ -405,6 +406,10 @@ fun FullBiodataBottomSheet(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     LastActiveStatusRow(lastActiveIso = profile.lastActiveAt)
+                    PhotoAccessControl(
+                        profile = profile,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                     if (profile.hideFullNameUntilMatch && !isMutualMatch) {
                         Text(
                             text = "Nama lengkap tampil setelah saling cocok",

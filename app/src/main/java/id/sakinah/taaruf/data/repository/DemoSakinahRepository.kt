@@ -17,6 +17,9 @@ import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
 import id.sakinah.taaruf.data.model.NadzorInfo
 import id.sakinah.taaruf.data.model.NadzorScheduleInput
+import id.sakinah.taaruf.data.model.PhotoAccess
+import id.sakinah.taaruf.data.model.PhotoRequestItem
+import id.sakinah.taaruf.data.model.PhotoRequestsData
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -58,6 +61,7 @@ class DemoSakinahRepository : SakinahRepository {
     private val reports = mutableListOf<ReportRecord>()
     private val paymentOrders = mutableMapOf<String, MutableList<PaymentOrder>>()
     private val nadzorRequests = mutableMapOf<Pair<String, String>, NadzorInfo>()
+    private val photoRequests = mutableListOf<DemoPhotoRequest>()
     private val messageStream = MutableSharedFlow<MessageRecord>(extraBufferCapacity = 64)
 
     init {
@@ -847,9 +851,33 @@ class DemoSakinahRepository : SakinahRepository {
         return liked || receivedFromPartner
     }
 
-    private fun Profile.publicView(): Profile = copy(
-        waliName = "",
-        waliWhatsapp = ""
+    /**
+     * Tampilan profil untuk pengguna aktif: kontak wali selalu disembunyikan dan foto asli
+     * hanya terlihat jika milik sendiri, Super Admin, atau pemilik foto sudah menyetujui.
+     */
+    private fun Profile.publicView(): Profile {
+        val stripped = copy(waliName = "", waliWhatsapp = "")
+        val viewerId = currentUserId ?: return stripped
+        if (viewerId == id || profiles[viewerId]?.isSuperAdmin == true) return stripped
+        if (photoUrl.isBlank()) {
+            return stripped.copy(hasPhotoUploaded = false, photoAccess = PhotoAccess.UNAVAILABLE)
+        }
+        val status = photoRequests.firstOrNull { it.requesterId == viewerId && it.ownerId == id }?.status
+        return when (status) {
+            "approved" -> stripped.copy(hasPhotoUploaded = true, photoAccess = PhotoAccess.GRANTED)
+            "pending" -> stripped.copy(photoUrl = "", hasPhotoUploaded = true, photoAccess = PhotoAccess.PENDING)
+            "declined" -> stripped.copy(photoUrl = "", hasPhotoUploaded = true, photoAccess = PhotoAccess.DECLINED)
+            else -> stripped.copy(photoUrl = "", hasPhotoUploaded = true, photoAccess = PhotoAccess.NONE)
+        }
+    }
+
+    private data class DemoPhotoRequest(
+        val id: String,
+        val requesterId: String,
+        val ownerId: String,
+        var status: String,
+        val createdAt: String,
+        var updatedAt: String
     )
 
     override suspend fun getCurrentProfile(): Profile? {
@@ -1500,5 +1528,75 @@ class DemoSakinahRepository : SakinahRepository {
         )
         nadzorRequests[key] = merged
         return merged
+    }
+
+    override suspend fun fetchPhotoRequests(): PhotoRequestsData {
+        val me = requireActiveProfile()
+        fun toItem(r: DemoPhotoRequest, peerId: String): PhotoRequestItem? {
+            val peer = profiles[peerId] ?: return null
+            if (isBlockedBetween(me.id, peerId)) return null
+            return PhotoRequestItem(
+                id = r.id,
+                peerId = peerId,
+                peerName = peer.displayName(isMutualMatch(me.id, peerId)),
+                peerGender = peer.gender,
+                peerAge = peer.age,
+                peerCity = peer.city,
+                status = r.status,
+                createdAt = r.createdAt,
+                updatedAt = r.updatedAt
+            )
+        }
+        val incoming = photoRequests
+            .filter { it.ownerId == me.id }
+            .sortedWith(compareByDescending<DemoPhotoRequest> { it.status == "pending" }.thenByDescending { it.updatedAt })
+            .mapNotNull { toItem(it, it.requesterId) }
+        val outgoing = photoRequests
+            .filter { it.requesterId == me.id }
+            .sortedByDescending { it.updatedAt }
+            .mapNotNull { toItem(it, it.ownerId) }
+        return PhotoRequestsData(incoming = incoming, outgoing = outgoing)
+    }
+
+    override suspend fun requestPhotoAccess(ownerId: String) {
+        delay(150)
+        val me = requireActiveProfile()
+        val owner = profiles[ownerId]
+            ?: throw IllegalArgumentException("Calon pasangan tidak ditemukan.")
+        if (owner.id == me.id || owner.genderEnum == me.genderEnum || owner.isSuperAdmin) {
+            throw IllegalStateException("Permintaan foto hanya dapat diajukan kepada calon lawan jenis.")
+        }
+        if (isBlockedBetween(me.id, ownerId)) {
+            throw IllegalStateException("Permintaan tidak dapat diproses.")
+        }
+        if (owner.photoUrl.isBlank()) {
+            throw IllegalStateException("Calon pasangan belum mengunggah foto.")
+        }
+        val existing = photoRequests.firstOrNull { it.requesterId == me.id && it.ownerId == ownerId }
+        if (existing == null) {
+            val now = nowIso()
+            photoRequests.add(
+                DemoPhotoRequest(
+                    id = "photoreq-${UUID.randomUUID()}",
+                    requesterId = me.id,
+                    ownerId = ownerId,
+                    status = "pending",
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        } else if (existing.status == "declined") {
+            existing.status = "pending"
+            existing.updatedAt = nowIso()
+        }
+    }
+
+    override suspend fun respondPhotoRequest(requestId: String, approve: Boolean) {
+        delay(150)
+        val me = requireActiveProfile()
+        val req = photoRequests.firstOrNull { it.id == requestId && it.ownerId == me.id }
+            ?: throw IllegalArgumentException("Permintaan foto tidak ditemukan.")
+        req.status = if (approve) "approved" else "declined"
+        req.updatedAt = nowIso()
     }
 }

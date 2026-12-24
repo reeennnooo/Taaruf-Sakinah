@@ -22,6 +22,9 @@ import id.sakinah.taaruf.data.model.MessageRecord
 import id.sakinah.taaruf.data.model.MidtransPaymentResponse
 import id.sakinah.taaruf.data.model.NadzorInfo
 import id.sakinah.taaruf.data.model.NadzorScheduleInput
+import id.sakinah.taaruf.data.model.PhotoAccess
+import id.sakinah.taaruf.data.model.PhotoRequestItem
+import id.sakinah.taaruf.data.model.PhotoRequestsData
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
@@ -36,6 +39,9 @@ import id.sakinah.taaruf.data.model.ReportRecord
 import id.sakinah.taaruf.data.model.SaveNadzorRpcParams
 import id.sakinah.taaruf.data.model.SignUpInput
 import id.sakinah.taaruf.data.model.SupabaseProfileUpdatePayload
+import id.sakinah.taaruf.data.model.SupabasePhotoAccessRow
+import id.sakinah.taaruf.data.model.SupabasePhotoRequestRow
+import id.sakinah.taaruf.data.model.SupabasePhotoRow
 import id.sakinah.taaruf.data.model.WaliContactRecord
 import id.sakinah.taaruf.data.remote.SupabaseClientProvider
 import id.sakinah.taaruf.domain.ContactInfoDetector
@@ -74,11 +80,12 @@ class SupabaseSakinahRepository(
 
     override suspend fun getCurrentProfile(): Profile? {
         val userId = client.auth.currentUserOrNull()?.id ?: return null
-        val base = client.postgrest.from("profiles")
+        val rawBase = client.postgrest.from("profiles")
             .select {
                 filter { eq("id", userId) }
             }
             .decodeSingleOrNull<Profile>() ?: return null
+        val base = withOwnPhoto(rawBase)
 
         if (base.genderEnum != Gender.AKHWAT) return base
 
@@ -121,11 +128,13 @@ class SupabaseSakinahRepository(
             name = input.name.trim(),
             gender = input.gender.dbValue,
             age = input.age,
-            city = input.city,
-            photoUrl = input.photoUrl
+            city = input.city
         )
 
         client.postgrest.from("profiles").insert(insertPayload)
+        if (input.photoUrl.isNotBlank()) {
+            runCatching { saveMyPhoto(input.photoUrl) }
+        }
         if (input.gender == Gender.AKHWAT &&
             (input.waliWhatsapp.isNotBlank() || input.waliName.isNotBlank())
         ) {
@@ -199,12 +208,13 @@ class SupabaseSakinahRepository(
             qaAgama = payload.qaAgama,
             qaNikah = payload.qaNikah,
             isActive = payload.isActive,
-            hideFullNameUntilMatch = payload.hideFullNameUntilMatch,
-            photoUrl = payload.photoUrl
+            hideFullNameUntilMatch = payload.hideFullNameUntilMatch
         )
         client.postgrest.from("profiles").update(supabasePayload) {
             filter { eq("id", userId) }
         }
+        // Foto disimpan di tabel khusus ber-RLS (bukan di kolom profiles yang publik).
+        runCatching { saveMyPhoto(payload.photoUrl) }
         runCatching {
             client.postgrest.rpc(
                 function = "upsert_my_wali_contact",
@@ -244,7 +254,7 @@ class SupabaseSakinahRepository(
             .decodeList<Profile>()
 
         // RLS sudah menyembunyikan akun yang saling memblokir; di sini saring calon yang sudah disukai.
-        return candidates.filter { it.id !in myLikes }
+        return enrichPhotoAccess(candidates.filter { it.id !in myLikes })
     }
 
     override suspend fun getOutgoingLikeCount(): Int {
@@ -319,6 +329,7 @@ class SupabaseSakinahRepository(
                 filter { isIn("id", targetIds) }
             }
             .decodeList<Profile>()
+            .let { enrichPhotoAccess(it) }
             .associateBy { it.id }
 
         val notes = client.postgrest.from("private_notes")
@@ -409,6 +420,7 @@ class SupabaseSakinahRepository(
                 filter { isIn("id", partnerIds) }
             }
             .decodeList<Profile>()
+            .let { enrichPhotoAccess(it) }
             .associateBy { it.id }
 
         val allLikes = runCatching {
@@ -705,6 +717,7 @@ class SupabaseSakinahRepository(
                 order("created_at", Order.DESCENDING)
             }
             .decodeList<Profile>()
+            .let { enrichPhotoAccess(it) }
 
         val waliMap = runCatching {
             client.postgrest.from("profile_wali_contacts")
@@ -838,5 +851,121 @@ class SupabaseSakinahRepository(
             )
         ).decodeList<NadzorInfo>().firstOrNull()
             ?: throw IllegalStateException("Gagal menyimpan jadwal nadzor dan memuat kontak wali.")
+    }
+
+    // -------------------------------------------------------------------------
+    // Izin melihat foto
+    // -------------------------------------------------------------------------
+
+    private suspend fun saveMyPhoto(photoUrl: String) {
+        client.postgrest.rpc(
+            function = "set_my_photo",
+            parameters = buildJsonObject { put("p_photo_url", photoUrl.trim()) }
+        )
+    }
+
+    /** Memuat foto milik sendiri dari tabel ber-RLS; jika migrasi belum dijalankan, profil apa adanya. */
+    private suspend fun withOwnPhoto(profile: Profile): Profile {
+        val photo = runCatching {
+            client.postgrest.from("profile_photos")
+                .select { filter { eq("user_id", profile.id) } }
+                .decodeList<SupabasePhotoRow>()
+                .firstOrNull()
+        }.getOrNull() ?: return profile.copy(photoAccess = PhotoAccess.GRANTED)
+        return profile.copy(
+            photoUrl = photo.photoUrl,
+            hasPhotoUploaded = photo.photoUrl.isNotBlank(),
+            photoAccess = PhotoAccess.GRANTED
+        )
+    }
+
+    /**
+     * Mengisi foto asli hanya untuk profil yang boleh dilihat (diizinkan pemilik / Super Admin) dan
+     * menandai status izin lainnya. Penegakan sebenarnya dilakukan oleh RLS tabel profile_photos.
+     */
+    private suspend fun enrichPhotoAccess(profiles: List<Profile>): List<Profile> {
+        val viewerId = client.auth.currentUserOrNull()?.id ?: return profiles
+        val ids = profiles.filter { it.id != viewerId }.map { it.id }.distinct()
+        if (ids.isEmpty()) return profiles
+
+        val photos = runCatching {
+            client.postgrest.from("profile_photos")
+                .select { filter { isIn("user_id", ids) } }
+                .decodeList<SupabasePhotoRow>()
+                .associate { it.userId to it.photoUrl }
+        }.getOrNull() ?: return profiles // migrasi belum dijalankan → perilaku lama
+
+        val statuses = runCatching {
+            client.postgrest.from("photo_access_requests")
+                .select { filter { eq("requester_id", viewerId) } }
+                .decodeList<SupabasePhotoAccessRow>()
+                .associate { it.ownerId to it.status }
+        }.getOrDefault(emptyMap())
+
+        return profiles.map { p ->
+            if (p.id == viewerId) return@map p
+            val photo = photos[p.id].orEmpty()
+            when {
+                photo.isNotBlank() -> p.copy(
+                    photoUrl = photo,
+                    hasPhotoUploaded = true,
+                    photoAccess = PhotoAccess.GRANTED
+                )
+                !p.hasPhotoUploaded -> p.copy(photoUrl = "", photoAccess = PhotoAccess.UNAVAILABLE)
+                else -> p.copy(
+                    photoUrl = "",
+                    photoAccess = when (statuses[p.id]) {
+                        "pending" -> PhotoAccess.PENDING
+                        "declined" -> PhotoAccess.DECLINED
+                        else -> PhotoAccess.NONE
+                    }
+                )
+            }
+        }
+    }
+
+    override suspend fun fetchPhotoRequests(): PhotoRequestsData {
+        val rows = client.postgrest.rpc("get_photo_requests").decodeList<SupabasePhotoRequestRow>()
+        fun toItem(r: SupabasePhotoRequestRow): PhotoRequestItem {
+            val shownName = if (r.hideFullName && !r.isMutual) {
+                r.peerName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                    .joinToString(" ") { "${it.first().uppercaseChar()}." }
+                    .ifBlank { "Peserta" }
+            } else {
+                r.peerName
+            }
+            return PhotoRequestItem(
+                id = r.id,
+                peerId = r.peerId,
+                peerName = shownName,
+                peerGender = r.peerGender,
+                peerAge = r.peerAge,
+                peerCity = r.peerCity,
+                status = r.status,
+                createdAt = r.createdAt,
+                updatedAt = r.updatedAt
+            )
+        }
+        return PhotoRequestsData(
+            incoming = rows.filter { it.direction == "incoming" }.map(::toItem),
+            outgoing = rows.filter { it.direction == "outgoing" }.map(::toItem)
+        )
+    }
+
+    override suspend fun requestPhotoAccess(ownerId: String) {
+        client.postgrest.rpc(
+            function = "request_photo_access",
+            parameters = buildJsonObject { put("p_owner_id", ownerId) }
+        )
+    }
+
+    override suspend fun respondPhotoRequest(requestId: String, approve: Boolean) {
+        client.postgrest.rpc(
+            function = "respond_photo_request",
+            parameters = buildJsonObject {
+                put("p_request_id", requestId)
+                put("p_approve", approve)
+            }
+        )
     }
 }

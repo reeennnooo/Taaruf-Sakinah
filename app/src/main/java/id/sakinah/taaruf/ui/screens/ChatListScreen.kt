@@ -345,7 +345,8 @@ private fun ChatThreadCard(
                 initials = partner.avatarInitials(thread.isMutual),
                 gender = partner.genderEnum,
                 size = 54.dp,
-                photoUrl = partner.photoUrl
+                photoUrl = partner.photoUrl,
+                hiddenPhoto = !partner.hasPhoto
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -436,7 +437,8 @@ private fun QuickStartChatCard(
                 initials = profile.avatarInitials(match.isMutual),
                 gender = profile.genderEnum,
                 size = 48.dp,
-                photoUrl = profile.photoUrl
+                photoUrl = profile.photoUrl,
+                hiddenPhoto = !profile.hasPhoto
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

@@ -1,5 +1,11 @@
 package id.sakinah.taaruf.ui.state
 
+import id.sakinah.taaruf.data.model.PhotoAccess
+import id.sakinah.taaruf.data.model.PhotoRequestItem
+import id.sakinah.taaruf.data.model.PhotoRequestsData
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -118,6 +124,11 @@ data class SakinahUiState(
     val downloadedApkPath: String? = null,
     val updateError: String? = null,
 
+    // Izin Melihat Foto
+    val photoRequests: PhotoRequestsData = PhotoRequestsData(),
+    val showPhotoRequestsSheet: Boolean = false,
+    val photoActionIds: Set<String> = emptySet(),
+
     // Dialog / Bottom Sheet Bersama
     val biodataSheetTarget: Pair<Profile, Boolean>? = null, // Pair(profile, isMutualMatch)
     val privateNoteTarget: MatchSummary? = null,
@@ -130,6 +141,9 @@ data class SakinahUiState(
 
     val pendingMatches: List<MatchSummary>
         get() = matches.filter { !it.isMutual }
+
+    val pendingPhotoRequestCount: Int
+        get() = photoRequests.pendingIncoming.size
 
     val filteredExploreCandidates: List<Profile>
         get() {
@@ -198,6 +212,18 @@ data class SakinahUiState(
         get() = skippedProfileIds.isNotEmpty()
 }
 
+/** Peristiwa notifikasi sistem terkait izin melihat foto. */
+data class PhotoNotificationEvent(
+    val id: Int,
+    val title: String,
+    val text: String,
+    val openPhotoSheet: Boolean = true
+)
+
+private const val PHOTO_POLL_INTERVAL_MS = 45_000L
+private const val PHOTO_NOTIFICATION_ID_REQUEST = 20262
+private const val PHOTO_NOTIFICATION_ID_RESULT = 20300
+
 class SakinahViewModel(
     private val repository: SakinahRepository,
     private val updateManager: AppUpdateManager? = null
@@ -210,6 +236,14 @@ class SakinahViewModel(
 
     private var heartbeatJob: Job? = null
     private var chatObserverJob: Job? = null
+    private var photoPollJob: Job? = null
+    private var knownPendingIncoming: Set<String>? = null
+    private var knownOutgoingStatus: Map<String, String>? = null
+
+    private val _photoEvents = MutableSharedFlow<PhotoNotificationEvent>(extraBufferCapacity = 8)
+
+    /** Peristiwa untuk ditampilkan sebagai notifikasi sistem (permintaan / jawaban izin foto). */
+    val photoEvents: SharedFlow<PhotoNotificationEvent> = _photoEvents.asSharedFlow()
 
     init {
         checkExistingSession()
@@ -234,6 +268,7 @@ class SakinahViewModel(
 
     private fun onAuthenticatedSessionStarted() {
         startActivityHeartbeat()
+        startPhotoRequestPolling()
         refreshAllData()
     }
 
@@ -427,6 +462,9 @@ class SakinahViewModel(
         viewModelScope.launch {
             heartbeatJob?.cancel()
             chatObserverJob?.cancel()
+            photoPollJob?.cancel()
+            knownPendingIncoming = null
+            knownOutgoingStatus = null
             runCatching { repository.signOut() }
             val currentUpdate = _uiState.value.availableUpdate
             val currentApkPath = _uiState.value.downloadedApkPath
@@ -470,7 +508,7 @@ class SakinahViewModel(
                         currentUser = me ?: it.currentUser,
                         chatInbox = inbox,
                         isChatInboxLoading = false
-                    )
+                    ).withFreshActiveProfiles()
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -498,7 +536,7 @@ class SakinahViewModel(
                         rawCandidates = candidates,
                         outgoingLikeCount = likeCount,
                         isExploreLoading = false
-                    )
+                    ).withFreshActiveProfiles()
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -524,7 +562,7 @@ class SakinahViewModel(
                         matches = matches,
                         outgoingLikeCount = likeCount,
                         isMatchesLoading = false
-                    )
+                    ).withFreshActiveProfiles()
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -1462,6 +1500,177 @@ class SakinahViewModel(
 
     fun consumeSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    // -------------------------------------------------------------------------
+    // IZIN MELIHAT FOTO
+    // -------------------------------------------------------------------------
+
+    private fun startPhotoRequestPolling() {
+        photoPollJob?.cancel()
+        photoPollJob = viewModelScope.launch {
+            while (isActive && _uiState.value.currentUser != null) {
+                if (_uiState.value.currentUser?.isSuperAdmin != true) {
+                    runCatching { syncPhotoRequests() }
+                }
+                delay(PHOTO_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    /** Memuat daftar permintaan foto dan memicu notifikasi bila ada permintaan / jawaban baru. */
+    private suspend fun syncPhotoRequests() {
+        val data = repository.fetchPhotoRequests()
+        val previousPending = knownPendingIncoming
+        val previousOutgoing = knownOutgoingStatus
+
+        val newPending = data.pendingIncoming.filter { previousPending == null || it.id !in previousPending }
+        if (newPending.isNotEmpty()) {
+            val text = if (newPending.size == 1) {
+                "${newPending.first().peerName} memohon izin untuk melihat foto Anda. Ketuk untuk menyetujui atau menolak."
+            } else {
+                "Ada ${newPending.size} permohonan izin melihat foto Anda. Ketuk untuk menanggapi."
+            }
+            _photoEvents.tryEmit(
+                PhotoNotificationEvent(
+                    id = PHOTO_NOTIFICATION_ID_REQUEST,
+                    title = "Permohonan Izin Melihat Foto",
+                    text = text
+                )
+            )
+        }
+
+        var outcomeChanged = false
+        if (previousOutgoing != null) {
+            data.outgoing
+                .filter { it.status != "pending" && previousOutgoing[it.id] != it.status }
+                .forEach { item ->
+                    outcomeChanged = true
+                    val approved = item.status == "approved"
+                    _photoEvents.tryEmit(
+                        PhotoNotificationEvent(
+                            id = PHOTO_NOTIFICATION_ID_RESULT + item.id.hashCode().and(0xFFF),
+                            title = if (approved) "Foto Telah Diizinkan" else "Permohonan Foto Belum Disetujui",
+                            text = if (approved) {
+                                "${item.peerName} mengizinkan Anda melihat fotonya. Ketuk untuk membuka."
+                            } else {
+                                "${item.peerName} belum berkenan memperlihatkan fotonya saat ini. Mohon dimaklumi."
+                            },
+                            openPhotoSheet = false
+                        )
+                    )
+                }
+        }
+
+        knownPendingIncoming = data.pendingIncoming.map { it.id }.toSet()
+        knownOutgoingStatus = data.outgoing.associate { it.id to it.status }
+        _uiState.update { it.copy(photoRequests = data) }
+
+        if (outcomeChanged) {
+            refreshExplore()
+            refreshMatches()
+            refreshChatInbox()
+        }
+    }
+
+    fun refreshPhotoRequests() {
+        if (_uiState.value.currentUser == null) return
+        viewModelScope.launch {
+            runCatching { syncPhotoRequests() }
+        }
+    }
+
+    fun openPhotoRequestsSheet() {
+        _uiState.update { it.copy(showPhotoRequestsSheet = true) }
+        refreshPhotoRequests()
+    }
+
+    fun closePhotoRequestsSheet() {
+        _uiState.update { it.copy(showPhotoRequestsSheet = false) }
+    }
+
+    /** Meminta izin kepada [owner] agar fotonya boleh dilihat. */
+    fun requestPhotoAccess(owner: Profile) {
+        if (owner.id in _uiState.value.photoActionIds) return
+        _uiState.update { it.copy(photoActionIds = it.photoActionIds + owner.id) }
+        viewModelScope.launch {
+            runCatching { repository.requestPhotoAccess(owner.id) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            photoActionIds = it.photoActionIds - owner.id,
+                            snackbarMessage = "Permohonan izin melihat foto telah dikirim. Mohon menunggu persetujuan beliau."
+                        ).withPhotoAccess(owner.id, PhotoAccess.PENDING)
+                    }
+                    refreshPhotoRequests()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            photoActionIds = it.photoActionIds - owner.id,
+                            snackbarMessage = friendlyError(err, "Gagal mengirim permohonan izin foto.")
+                        )
+                    }
+                }
+        }
+    }
+
+    /** Pemilik foto menyetujui atau menolak permohonan melihat foto. */
+    fun respondPhotoRequest(item: PhotoRequestItem, approve: Boolean) {
+        if (item.id in _uiState.value.photoActionIds) return
+        _uiState.update { it.copy(photoActionIds = it.photoActionIds + item.id) }
+        viewModelScope.launch {
+            runCatching { repository.respondPhotoRequest(item.id, approve) }
+                .onSuccess {
+                    _uiState.update { state ->
+                        val updatedIncoming = state.photoRequests.incoming.map {
+                            if (it.id == item.id) it.copy(status = if (approve) "approved" else "declined") else it
+                        }
+                        state.copy(
+                            photoActionIds = state.photoActionIds - item.id,
+                            photoRequests = state.photoRequests.copy(incoming = updatedIncoming),
+                            snackbarMessage = if (approve) {
+                                "Alhamdulillah, ${item.peerName} kini dapat melihat foto Anda."
+                            } else {
+                                "Permohonan dari ${item.peerName} telah Anda tolak dengan baik."
+                            }
+                        )
+                    }
+                    knownPendingIncoming = knownPendingIncoming.orEmpty() - item.id
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            photoActionIds = it.photoActionIds - item.id,
+                            snackbarMessage = friendlyError(err, "Gagal menanggapi permohonan foto.")
+                        )
+                    }
+                }
+        }
+    }
+
+    /** Menyetel status izin foto seorang profil pada semua daftar yang sedang ditampilkan. */
+    private fun SakinahUiState.withPhotoAccess(ownerId: String, access: String): SakinahUiState {
+        fun Profile.patch(): Profile = if (id == ownerId) copy(photoAccess = access) else this
+        return copy(
+            rawCandidates = rawCandidates.map { it.patch() },
+            matches = matches.map { it.copy(profile = it.profile.patch()) },
+            chatInbox = chatInbox.copy(threads = chatInbox.threads.map { it.copy(profile = it.profile.patch()) }),
+            activeChatPartner = activeChatPartner?.patch(),
+            biodataSheetTarget = biodataSheetTarget?.let { (p, mutual) -> p.patch() to mutual }
+        )
+    }
+
+    /** Menyelaraskan profil yang sedang dibuka (obrolan / biodata) dengan data terbaru (mis. foto baru diizinkan). */
+    private fun SakinahUiState.withFreshActiveProfiles(): SakinahUiState {
+        val fresh = HashMap<String, Profile>()
+        rawCandidates.forEach { fresh[it.id] = it }
+        matches.forEach { fresh[it.profile.id] = it.profile }
+        chatInbox.threads.forEach { fresh[it.profile.id] = it.profile }
+        return copy(
+            activeChatPartner = activeChatPartner?.let { fresh[it.id] ?: it },
+            biodataSheetTarget = biodataSheetTarget?.let { (p, mutual) -> (fresh[p.id] ?: p) to mutual }
+        )
     }
 
     private fun friendlyError(throwable: Throwable, fallback: String): String {

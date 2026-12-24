@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -73,6 +74,7 @@ import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.ui.components.AppUpdateDialog
 import id.sakinah.taaruf.ui.components.BlockConfirmDialog
 import id.sakinah.taaruf.ui.components.FullBiodataBottomSheet
+import id.sakinah.taaruf.ui.components.PhotoRequestsBottomSheet
 import id.sakinah.taaruf.ui.components.PrivateNotesBottomSheet
 import id.sakinah.taaruf.ui.components.ReportUserDialog
 import id.sakinah.taaruf.ui.components.UpdateAvailableBanner
@@ -445,6 +447,21 @@ fun SakinahRootScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = viewModel::openPhotoRequestsSheet) {
+                            BadgedBox(
+                                badge = {
+                                    if (state.pendingPhotoRequestCount > 0) {
+                                        Badge { Text("${state.pendingPhotoRequestCount}") }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Notifications,
+                                    contentDescription = "Notifikasi izin foto",
+                                    tint = SakinahRose
+                                )
+                            }
+                        }
                         if (state.availableUpdate != null) {
                             IconButton(onClick = viewModel::openUpdateDialog) {
                                 Icon(
@@ -741,6 +758,16 @@ fun SakinahRootScreen(
                 viewModel.closeBiodataSheet()
                 viewModel.requestBlockUser(profile)
             }
+        )
+    }
+
+    // Laci Notifikasi Izin Melihat Foto
+    if (state.showPhotoRequestsSheet) {
+        PhotoRequestsBottomSheet(
+            data = state.photoRequests,
+            busyIds = state.photoActionIds,
+            onRespond = viewModel::respondPhotoRequest,
+            onDismiss = viewModel::closePhotoRequestsSheet
         )
     }
 

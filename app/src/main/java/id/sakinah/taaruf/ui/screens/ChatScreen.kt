@@ -162,6 +162,7 @@ fun ChatScreen(
                             gender = partner.genderEnum,
                             size = 38.dp,
                             photoUrl = partner.photoUrl,
+                            hiddenPhoto = !partner.hasPhoto,
                             onClick = if (partner.hasPhoto) {
                                 { showHeaderPhotoPreview = true }
                             } else null

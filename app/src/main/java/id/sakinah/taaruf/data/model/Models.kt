@@ -188,6 +188,36 @@ data class QaNikah(
     )
 }
 
+/** Status izin melihat foto dari sudut pandang pengguna yang sedang melihat profil. */
+object PhotoAccess {
+    const val GRANTED = "granted"
+    const val PENDING = "pending"
+    const val DECLINED = "declined"
+    const val NONE = "none"
+    const val UNAVAILABLE = "unavailable"
+}
+
+@Serializable
+data class PhotoRequestItem(
+    @SerialName("id") val id: String,
+    @SerialName("peer_id") val peerId: String,
+    @SerialName("peer_name") val peerName: String = "",
+    @SerialName("peer_gender") val peerGender: String = "",
+    @SerialName("peer_age") val peerAge: Int = 0,
+    @SerialName("peer_city") val peerCity: String = "",
+    @SerialName("status") val status: String = "pending",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class PhotoRequestsData(
+    @SerialName("incoming") val incoming: List<PhotoRequestItem> = emptyList(),
+    @SerialName("outgoing") val outgoing: List<PhotoRequestItem> = emptyList()
+) {
+    val pendingIncoming: List<PhotoRequestItem> get() = incoming.filter { it.status == "pending" }
+}
+
 @Serializable
 data class Profile(
     @SerialName("id") val id: String,
@@ -213,16 +243,26 @@ data class Profile(
     @SerialName("is_chat_blocked") val isChatBlocked: Boolean = false,
     @SerialName("chat_blocked_reason") val chatBlockedReason: String = "",
     @SerialName("photo_url") val photoUrl: String = "",
+    @SerialName("has_photo") val hasPhotoUploaded: Boolean = false,
+    @SerialName("photo_access") val photoAccess: String = PhotoAccess.GRANTED,
     @SerialName("has_wali_contact") val hasWaliContact: Boolean = false,
     @SerialName("wali_name") val waliName: String = "",
     @SerialName("wali_whatsapp") val waliWhatsapp: String = "",
     @SerialName("created_at") val createdAt: String = ""
 ) {
+    /** Foto asli dapat ditampilkan (milik sendiri, disetujui pemilik, atau Super Admin). */
     val genderEnum: Gender get() = Gender.fromDb(gender)
     val planEnum: PlanTier get() = PlanTier.fromDb(planTier)
     val roleEnum: UserRole get() = UserRole.fromDb(role)
     val isSuperAdmin: Boolean get() = roleEnum == UserRole.SUPER_ADMIN
     val hasPhoto: Boolean get() = photoUrl.isNotBlank()
+
+    /** Pemilik profil sudah mengunggah foto (walau mungkin belum diizinkan untuk dilihat). */
+    val photoAvailable: Boolean get() = hasPhotoUploaded || photoUrl.isNotBlank()
+    val canRequestPhoto: Boolean
+        get() = photoAvailable && !hasPhoto &&
+            (photoAccess == PhotoAccess.NONE || photoAccess == PhotoAccess.DECLINED)
+    val isPhotoPending: Boolean get() = photoAccess == PhotoAccess.PENDING && !hasPhoto
 
     /**
      * Jika peserta mengaktifkan privasi sembunyikan nama lengkap sebelum saling cocok,
@@ -579,3 +619,34 @@ enum class QuotaKind {
     CHAT_PARTNERS,
     MESSAGES
 }
+
+
+// ---- Baris RPC / tabel Supabase untuk fitur izin melihat foto ----
+
+@Serializable
+data class SupabasePhotoRow(
+    @SerialName("user_id") val userId: String,
+    @SerialName("photo_url") val photoUrl: String = ""
+)
+
+@Serializable
+data class SupabasePhotoAccessRow(
+    @SerialName("owner_id") val ownerId: String,
+    @SerialName("status") val status: String = "pending"
+)
+
+@Serializable
+data class SupabasePhotoRequestRow(
+    @SerialName("id") val id: String,
+    @SerialName("direction") val direction: String,
+    @SerialName("peer_id") val peerId: String,
+    @SerialName("peer_name") val peerName: String = "",
+    @SerialName("peer_gender") val peerGender: String = "",
+    @SerialName("peer_age") val peerAge: Int = 0,
+    @SerialName("peer_city") val peerCity: String = "",
+    @SerialName("hide_full_name") val hideFullName: Boolean = false,
+    @SerialName("is_mutual") val isMutual: Boolean = false,
+    @SerialName("status") val status: String = "pending",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = ""
+)
