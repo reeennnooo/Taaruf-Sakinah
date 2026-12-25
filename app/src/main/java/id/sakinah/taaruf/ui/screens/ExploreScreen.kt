@@ -67,7 +67,6 @@ import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.ui.components.CompatibilityBadge
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
-import id.sakinah.taaruf.ui.components.PhotoAccessControl
 import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.PlanTierBadge
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
@@ -507,15 +506,10 @@ private fun ExploreCandidateCard(
                 Spacer(modifier = Modifier.height(3.dp))
                 // Status terakhir dilihat tepat di bawah nama peserta
                 LastActiveStatusRow(lastActiveIso = candidate.lastActiveAt)
-                PhotoAccessControl(
-                    profile = candidate,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-
                 if (!candidate.isIdentityRevealed) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Nama asli tampil setelah diizinkan melihat foto & nama",
+                        text = "Izin lihat foto & nama asli tersedia setelah Anda menyukai calon ini",
                         style = MaterialTheme.typography.labelSmall,
                         color = SakinahRoseDark
                     )

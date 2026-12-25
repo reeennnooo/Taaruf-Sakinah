@@ -1,5 +1,6 @@
 package id.sakinah.taaruf.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -498,9 +501,9 @@ fun SakinahRootScreen(
                         icon = { Icon(Icons.Rounded.Explore, contentDescription = "Jelajahi") },
                         label = { Text("Jelajahi") },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = SakinahRose,
-                            selectedTextColor = SakinahRose,
-                            indicatorColor = SakinahRoseSoft
+                            selectedIconColor = floralTheme.primary,
+                            selectedTextColor = floralTheme.primary,
+                            indicatorColor = floralTheme.primarySoft
                         )
                     )
                     NavigationBarItem(
@@ -524,9 +527,9 @@ fun SakinahRootScreen(
                         },
                         label = { Text("Cocok") },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = SakinahRose,
-                            selectedTextColor = SakinahRose,
-                            indicatorColor = SakinahRoseSoft
+                            selectedIconColor = floralTheme.primary,
+                            selectedTextColor = floralTheme.primary,
+                            indicatorColor = floralTheme.primarySoft
                         )
                     )
                     NavigationBarItem(
@@ -555,9 +558,9 @@ fun SakinahRootScreen(
                         },
                         label = { Text("Chat") },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = SakinahRose,
-                            selectedTextColor = SakinahRose,
-                            indicatorColor = SakinahRoseSoft
+                            selectedIconColor = floralTheme.primary,
+                            selectedTextColor = floralTheme.primary,
+                            indicatorColor = floralTheme.primarySoft
                         )
                     )
                     NavigationBarItem(
@@ -569,9 +572,9 @@ fun SakinahRootScreen(
                         icon = { Icon(Icons.Rounded.Person, contentDescription = "Profil Saya") },
                         label = { Text("Profil") },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = SakinahRose,
-                            selectedTextColor = SakinahRose,
-                            indicatorColor = SakinahRoseSoft
+                            selectedIconColor = floralTheme.primary,
+                            selectedTextColor = floralTheme.primary,
+                            indicatorColor = floralTheme.primarySoft
                         )
                     )
                 }
@@ -721,47 +724,74 @@ fun SakinahRootScreen(
         )
     }
 
-    // Pop-up Saling Cocok
-    state.mutualMatchPopup?.let { matchedProfile ->
+    // Penawaran Langsung Setelah Menekan Tombol Suka
+    state.postLikeOfferPopup?.let { (likedProfile, isMutual) ->
+        val displayLabel = likedProfile.displayName(isMutualMatch = isMutual)
         AlertDialog(
-            onDismissRequest = viewModel::dismissMutualMatchPopup,
-            containerColor = SakinahSurface,
-            shape = RoundedCornerShape(20.dp),
+            onDismissRequest = { viewModel.dismissPostLikeOfferPopup(showSavedHint = false) },
+            containerColor = floralTheme.bgMid,
+            shape = RoundedCornerShape(24.dp),
             icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Favorite,
-                    contentDescription = null,
-                    tint = SakinahRose,
-                    modifier = Modifier.size(36.dp)
-                )
+                FloralEmblemBadge(size = 46.dp, theme = floralTheme)
             },
             title = {
-                Text("Alhamdulillah, Saling Cocok!", style = MaterialTheme.typography.titleLarge)
-            },
-            text = {
                 Text(
-                    text = "Anda dan ${matchedProfile.displayName(isMutualMatch = true)} sama-sama memilih untuk saling mengenal. Ruang obrolan ta'aruf kini telah terbuka.",
-                    style = MaterialTheme.typography.bodyMedium
+                    text = if (isMutual) "Alhamdulillah, Saling Cocok!" else "Anda Menyukai $displayLabel",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.dismissMutualMatchPopup()
-                        selectedTab = 2
-                        viewModel.openChat(matchedProfile, isMutual = true)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SakinahRose)
-                ) {
-                    Text("Mulai Obrolan")
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (isMutual) {
+                            "Anda dan $displayLabel sama-sama memilih untuk saling mengenal. Silakan pilih langkah selanjutnya:"
+                        } else {
+                            "$displayLabel telah masuk ke daftar pilihan Suka Anda. Silakan pilih langkah selanjutnya:"
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+
+                    Button(
+                        onClick = {
+                            viewModel.dismissPostLikeOfferPopup(showSavedHint = false)
+                            selectedTab = 2
+                            viewModel.openChat(likedProfile, isMutual = isMutual)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = floralTheme.primary)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Chat,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Chatting Calon Pasangan",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.dismissPostLikeOfferPopup(showSavedHint = true)
+                            selectedTab = 0
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, floralTheme.primary.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "Simpan $displayLabel ini di Halaman Suka & Lanjutkan Penjelajahan",
+                            color = floralTheme.primaryDark,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissMutualMatchPopup) {
-                    Text("Nanti Saja")
-                }
-            }
+            confirmButton = {}
         )
     }
 

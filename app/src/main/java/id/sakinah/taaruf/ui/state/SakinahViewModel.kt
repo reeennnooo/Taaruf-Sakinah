@@ -69,7 +69,7 @@ data class SakinahUiState(
     val maxAge: Int = SakinahConstants.MAX_AGE,
     val sortOption: ExploreSortOption = ExploreSortOption.LAST_ACTIVE,
     val outgoingLikeCount: Int = 0,
-    val mutualMatchPopup: Profile? = null,
+    val postLikeOfferPopup: Pair<Profile, Boolean>? = null,
 
     // Cocok & Menunggu Balasan
     val isMatchesLoading: Boolean = false,
@@ -679,10 +679,8 @@ class SakinahViewModel(
                         state.copy(
                             rawCandidates = state.rawCandidates.filterNot { it.id == profile.id },
                             outgoingLikeCount = state.outgoingLikeCount + 1,
-                            mutualMatchPopup = if (result.isMutualMatch) profile else null,
-                            snackbarMessage = if (!result.isMutualMatch) {
-                                "Anda menyukai ${profile.displayName(false)}. Anda sudah bisa memulai obrolan di tab Chat atau Cocok."
-                            } else null
+                            postLikeOfferPopup = profile to result.isMutualMatch,
+                            snackbarMessage = null
                         )
                     }
                     refreshMatches()
@@ -705,8 +703,18 @@ class SakinahViewModel(
         }
     }
 
-    fun dismissMutualMatchPopup() {
-        _uiState.update { it.copy(mutualMatchPopup = null) }
+    fun dismissPostLikeOfferPopup(showSavedHint: Boolean = false) {
+        _uiState.update { state ->
+            val target = state.postLikeOfferPopup
+            state.copy(
+                postLikeOfferPopup = null,
+                snackbarMessage = if (showSavedHint && target != null) {
+                    "${target.first.displayName(target.second)} disimpan di halaman Suka. Silakan lanjutkan penjelajahan."
+                } else {
+                    state.snackbarMessage
+                }
+            )
+        }
     }
 
     // -------------------------------------------------------------------------

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,10 +41,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import id.sakinah.taaruf.ui.theme.FloralPatternStyle
 import id.sakinah.taaruf.ui.theme.LocalFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahSurface
@@ -53,7 +57,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Menggambar satu kuntum bunga kelopak lembut (mawar/sakura/melati) berlapis
+ * Menggambar satu kuntum bunga kelopak lembut (mawar/sakura/teratai/melati) berlapis
  * dengan benang sari emas di tengahnya.
  */
 private fun DrawScope.drawBlossom(
@@ -63,23 +67,23 @@ private fun DrawScope.drawBlossom(
     outerColor: Color,
     innerColor: Color,
     stamenColor: Color,
-    rotationDeg: Float = 0f
+    rotationDeg: Float = 0f,
+    petalWidthFactor: Float = 0.42f
 ) {
     val stepDeg = 360f / petalCount
-    // Lapisan kelopak luar
     for (i in 0 until petalCount) {
         val angle = rotationDeg + i * stepDeg
         rotate(degrees = angle, pivot = center) {
             val petal = Path().apply {
                 moveTo(center.x, center.y)
                 cubicTo(
-                    center.x - radius * 0.44f, center.y - radius * 0.32f,
-                    center.x - radius * 0.40f, center.y - radius * 0.96f,
+                    center.x - radius * petalWidthFactor, center.y - radius * 0.32f,
+                    center.x - radius * (petalWidthFactor * 0.92f), center.y - radius * 0.96f,
                     center.x, center.y - radius
                 )
                 cubicTo(
-                    center.x + radius * 0.40f, center.y - radius * 0.96f,
-                    center.x + radius * 0.44f, center.y - radius * 0.32f,
+                    center.x + radius * (petalWidthFactor * 0.92f), center.y - radius * 0.96f,
+                    center.x + radius * petalWidthFactor, center.y - radius * 0.32f,
                     center.x, center.y
                 )
                 close()
@@ -88,7 +92,6 @@ private fun DrawScope.drawBlossom(
         }
     }
 
-    // Lapisan kelopak dalam yang lebih cerah & sedikit diputar
     val innerRadius = radius * 0.62f
     for (i in 0 until petalCount) {
         val angle = rotationDeg + stepDeg * 0.5f + i * stepDeg
@@ -96,13 +99,13 @@ private fun DrawScope.drawBlossom(
             val petal = Path().apply {
                 moveTo(center.x, center.y)
                 cubicTo(
-                    center.x - innerRadius * 0.40f, center.y - innerRadius * 0.30f,
-                    center.x - innerRadius * 0.34f, center.y - innerRadius * 0.95f,
+                    center.x - innerRadius * (petalWidthFactor * 0.95f), center.y - innerRadius * 0.30f,
+                    center.x - innerRadius * (petalWidthFactor * 0.82f), center.y - innerRadius * 0.95f,
                     center.x, center.y - innerRadius
                 )
                 cubicTo(
-                    center.x + innerRadius * 0.34f, center.y - innerRadius * 0.95f,
-                    center.x + innerRadius * 0.40f, center.y - innerRadius * 0.30f,
+                    center.x + innerRadius * (petalWidthFactor * 0.82f), center.y - innerRadius * 0.95f,
+                    center.x + innerRadius * (petalWidthFactor * 0.95f), center.y - innerRadius * 0.30f,
                     center.x, center.y
                 )
                 close()
@@ -111,7 +114,6 @@ private fun DrawScope.drawBlossom(
         }
     }
 
-    // Inti & titik benang sari emas
     drawCircle(color = stamenColor, radius = radius * 0.16f, center = center)
     val dotDist = radius * 0.27f
     for (i in 0 until petalCount) {
@@ -126,9 +128,6 @@ private fun DrawScope.drawBlossom(
     }
 }
 
-/**
- * Menggambar sehelai daun botani melengkung runcing dengan tulang daun halus.
- */
 private fun DrawScope.drawBotanicalLeaf(
     base: Offset,
     length: Float,
@@ -161,9 +160,6 @@ private fun DrawScope.drawBotanicalLeaf(
     }
 }
 
-/**
- * Menggambar satu kelopak bunga yang melayang ringan.
- */
 private fun DrawScope.drawFloatingPetal(
     center: Offset,
     size: Float,
@@ -189,9 +185,25 @@ private fun DrawScope.drawFloatingPetal(
     }
 }
 
+private fun DrawScope.drawStarlightSparkle(
+    center: Offset,
+    radius: Float,
+    color: Color
+) {
+    val path = Path().apply {
+        moveTo(center.x, center.y - radius)
+        quadraticTo(center.x, center.y, center.x + radius, center.y)
+        quadraticTo(center.x, center.y, center.x, center.y + radius)
+        quadraticTo(center.x, center.y, center.x - radius, center.y)
+        quadraticTo(center.x, center.y, center.x, center.y - radius)
+        close()
+    }
+    drawPath(path = path, color = color)
+}
+
 /**
- * Latar belakang utama bertema bunga lembut untuk seluruh layar Sakinah
- * (Masuk/Daftar, Jelajahi, Suka/Cocok, Obrolan, Profil, Super Admin).
+ * Latar belakang utama bertema bunga lembut untuk seluruh layar Sakinah,
+ * menyesuaikan gaya ornamen sesuai jenis tema yang dipilih pengguna.
  */
 @Composable
 fun SakinahFloralBackdrop(
@@ -212,6 +224,75 @@ fun SakinahFloralBackdrop(
             val w = size.width
             val h = size.height
             val baseUnit = minOf(w, h)
+            val mainPetals = when (theme.patternStyle) {
+                FloralPatternStyle.LOTUS_MIST -> 8
+                FloralPatternStyle.STARLIGHT_JASMINE -> 5
+                FloralPatternStyle.GOLDEN_VINE -> 5
+                FloralPatternStyle.ROSE_GARDEN -> 6
+            }
+            val petalWidth = when (theme.patternStyle) {
+                FloralPatternStyle.LOTUS_MIST -> 0.30f
+                FloralPatternStyle.STARLIGHT_JASMINE -> 0.34f
+                else -> 0.44f
+            }
+
+            // Aksen khusus sesuai jenis tema (sulur / riak embun / kilau bintang)
+            when (theme.patternStyle) {
+                FloralPatternStyle.LOTUS_MIST -> {
+                    drawCircle(
+                        color = theme.petalOuter.copy(alpha = 0.08f),
+                        radius = baseUnit * 0.34f,
+                        center = Offset(w * 0.92f, h * 0.07f),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = theme.petalOuter.copy(alpha = 0.06f),
+                        radius = baseUnit * 0.44f,
+                        center = Offset(w * 0.92f, h * 0.07f),
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                    drawCircle(
+                        color = theme.petalOuter.copy(alpha = 0.08f),
+                        radius = baseUnit * 0.36f,
+                        center = Offset(w * 0.08f, h * 0.92f),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
+                FloralPatternStyle.GOLDEN_VINE -> {
+                    val topVine = Path().apply {
+                        moveTo(w * 0.56f, 0f)
+                        cubicTo(w * 0.72f, h * 0.07f, w * 0.84f, h * 0.14f, w, h * 0.25f)
+                    }
+                    drawPath(
+                        path = topVine,
+                        color = theme.leafColor.copy(alpha = 0.18f),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    val bottomVine = Path().apply {
+                        moveTo(0f, h * 0.74f)
+                        cubicTo(w * 0.16f, h * 0.85f, w * 0.28f, h * 0.93f, w * 0.44f, h)
+                    }
+                    drawPath(
+                        path = bottomVine,
+                        color = theme.leafColor.copy(alpha = 0.18f),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+                FloralPatternStyle.STARLIGHT_JASMINE -> {
+                    val stars = listOf(
+                        Offset(w * 0.24f, h * 0.12f) to 14f,
+                        Offset(w * 0.68f, h * 0.21f) to 11f,
+                        Offset(w * 0.14f, h * 0.44f) to 12f,
+                        Offset(w * 0.82f, h * 0.49f) to 15f,
+                        Offset(w * 0.32f, h * 0.76f) to 11f,
+                        Offset(w * 0.74f, h * 0.88f) to 14f
+                    )
+                    stars.forEach { (pt, r) ->
+                        drawStarlightSparkle(pt, r, theme.stamenGold.copy(alpha = 0.42f))
+                    }
+                }
+                FloralPatternStyle.ROSE_GARDEN -> Unit
+            }
 
             // 1. Rangkaian bunga pojok kanan atas
             val trOrigin = Offset(w * 0.94f, h * 0.055f)
@@ -236,11 +317,12 @@ fun SakinahFloralBackdrop(
             drawBlossom(
                 center = trOrigin,
                 radius = baseUnit * 0.16f,
-                petalCount = 6,
+                petalCount = mainPetals,
                 outerColor = theme.petalOuter.copy(alpha = 0.22f),
-                innerColor = theme.petalInner.copy(alpha = 0.42f),
-                stamenColor = theme.stamenGold.copy(alpha = 0.42f),
-                rotationDeg = 18f
+                innerColor = theme.petalInner.copy(alpha = 0.44f),
+                stamenColor = theme.stamenGold.copy(alpha = 0.44f),
+                rotationDeg = 18f,
+                petalWidthFactor = petalWidth
             )
             drawBlossom(
                 center = Offset(w * 0.77f, h * 0.095f),
@@ -249,7 +331,8 @@ fun SakinahFloralBackdrop(
                 outerColor = theme.petalOuter.copy(alpha = 0.18f),
                 innerColor = theme.petalInner.copy(alpha = 0.36f),
                 stamenColor = theme.stamenGold.copy(alpha = 0.38f),
-                rotationDeg = 40f
+                rotationDeg = 40f,
+                petalWidthFactor = petalWidth
             )
             drawBlossom(
                 center = Offset(w * 0.91f, h * 0.185f),
@@ -258,7 +341,8 @@ fun SakinahFloralBackdrop(
                 outerColor = theme.primaryGlow.copy(alpha = 0.20f),
                 innerColor = Color.White.copy(alpha = 0.45f),
                 stamenColor = theme.stamenGold.copy(alpha = 0.36f),
-                rotationDeg = 12f
+                rotationDeg = 12f,
+                petalWidthFactor = petalWidth
             )
 
             // 2. Rangkaian bunga pojok kiri bawah
@@ -284,11 +368,12 @@ fun SakinahFloralBackdrop(
             drawBlossom(
                 center = blOrigin,
                 radius = baseUnit * 0.165f,
-                petalCount = 6,
+                petalCount = mainPetals,
                 outerColor = theme.petalOuter.copy(alpha = 0.22f),
-                innerColor = theme.petalInner.copy(alpha = 0.42f),
-                stamenColor = theme.stamenGold.copy(alpha = 0.42f),
-                rotationDeg = -15f
+                innerColor = theme.petalInner.copy(alpha = 0.44f),
+                stamenColor = theme.stamenGold.copy(alpha = 0.44f),
+                rotationDeg = -15f,
+                petalWidthFactor = petalWidth
             )
             drawBlossom(
                 center = Offset(w * 0.23f, h * 0.885f),
@@ -297,7 +382,8 @@ fun SakinahFloralBackdrop(
                 outerColor = theme.petalOuter.copy(alpha = 0.18f),
                 innerColor = theme.petalInner.copy(alpha = 0.36f),
                 stamenColor = theme.stamenGold.copy(alpha = 0.36f),
-                rotationDeg = 28f
+                rotationDeg = 28f,
+                petalWidthFactor = petalWidth
             )
             drawBlossom(
                 center = Offset(w * 0.09f, h * 0.79f),
@@ -306,10 +392,11 @@ fun SakinahFloralBackdrop(
                 outerColor = theme.primaryGlow.copy(alpha = 0.18f),
                 innerColor = Color.White.copy(alpha = 0.45f),
                 stamenColor = theme.stamenGold.copy(alpha = 0.34f),
-                rotationDeg = -32f
+                rotationDeg = -32f,
+                petalWidthFactor = petalWidth
             )
 
-            // 3. Bunga lembut di sisi kiri atas & kanan tengah-bawah agar selalu tampak saat scroll
+            // 3. Bunga samping kiri & kanan tengah
             drawBotanicalLeaf(
                 base = Offset(w * 0.04f, h * 0.31f),
                 length = baseUnit * 0.11f,
@@ -319,11 +406,12 @@ fun SakinahFloralBackdrop(
             drawBlossom(
                 center = Offset(w * 0.03f, h * 0.34f),
                 radius = baseUnit * 0.095f,
-                petalCount = 5,
+                petalCount = mainPetals,
                 outerColor = theme.petalOuter.copy(alpha = 0.16f),
                 innerColor = theme.petalInner.copy(alpha = 0.32f),
                 stamenColor = theme.stamenGold.copy(alpha = 0.34f),
-                rotationDeg = 22f
+                rotationDeg = 22f,
+                petalWidthFactor = petalWidth
             )
 
             drawBotanicalLeaf(
@@ -335,14 +423,15 @@ fun SakinahFloralBackdrop(
             drawBlossom(
                 center = Offset(w * 0.96f, h * 0.62f),
                 radius = baseUnit * 0.10f,
-                petalCount = 6,
+                petalCount = mainPetals,
                 outerColor = theme.petalOuter.copy(alpha = 0.16f),
                 innerColor = theme.petalInner.copy(alpha = 0.32f),
                 stamenColor = theme.stamenGold.copy(alpha = 0.34f),
-                rotationDeg = -24f
+                rotationDeg = -24f,
+                petalWidthFactor = petalWidth
             )
 
-            // 4. Kelopak bunga melayang halus tersebar
+            // 4. Kelopak melayang
             val petals = listOf(
                 Triple(Offset(w * 0.18f, h * 0.16f), 26f, 24f),
                 Triple(Offset(w * 0.56f, h * 0.24f), 20f, -35f),
@@ -369,9 +458,6 @@ fun SakinahFloralBackdrop(
     }
 }
 
-/**
- * Ornamen bunga sudut halus untuk melengkapi setiap kartu SakinahCard.
- */
 @Composable
 fun SakinahFloralCardCorner(
     modifier: Modifier = Modifier,
@@ -395,24 +481,30 @@ fun SakinahFloralCardCorner(
         drawBlossom(
             center = c,
             radius = r,
-            petalCount = 5,
+            petalCount = if (theme.patternStyle == FloralPatternStyle.LOTUS_MIST) 7 else 5,
             outerColor = theme.petalOuter.copy(alpha = 0.16f),
             innerColor = theme.petalInner.copy(alpha = 0.34f),
             stamenColor = theme.stamenGold.copy(alpha = 0.32f),
-            rotationDeg = 14f
+            rotationDeg = 14f,
+            petalWidthFactor = if (theme.patternStyle == FloralPatternStyle.LOTUS_MIST) 0.32f else 0.42f
         )
-        drawFloatingPetal(
-            center = Offset(size.width * 0.36f, size.height * 0.34f),
-            size = r * 0.48f,
-            angleDeg = -32f,
-            color = theme.petalOuter.copy(alpha = 0.13f)
-        )
+        if (theme.patternStyle == FloralPatternStyle.STARLIGHT_JASMINE) {
+            drawStarlightSparkle(
+                center = Offset(size.width * 0.34f, size.height * 0.30f),
+                radius = r * 0.34f,
+                color = theme.stamenGold.copy(alpha = 0.38f)
+            )
+        } else {
+            drawFloatingPetal(
+                center = Offset(size.width * 0.36f, size.height * 0.34f),
+                size = r * 0.48f,
+                angleDeg = -32f,
+                color = theme.petalOuter.copy(alpha = 0.13f)
+            )
+        }
     }
 }
 
-/**
- * Ornamen bunga putih & emas transparan untuk banner hero SakinahHeroBanner.
- */
 @Composable
 fun SakinahFloralBannerOverlay(
     modifier: Modifier = Modifier
@@ -422,7 +514,6 @@ fun SakinahFloralBannerOverlay(
         val h = size.height
         val unit = minOf(w, h)
 
-        // Kuntum bunga besar sudut kanan atas
         val c1 = Offset(w * 0.92f, h * 0.16f)
         drawBotanicalLeaf(
             base = Offset(c1.x - unit * 0.24f, c1.y + unit * 0.18f),
@@ -440,7 +531,6 @@ fun SakinahFloralBannerOverlay(
             rotationDeg = 20f
         )
 
-        // Kuntum bunga lembut sudut kiri bawah
         val c2 = Offset(w * 0.08f, h * 0.86f)
         drawBotanicalLeaf(
             base = Offset(c2.x + unit * 0.22f, c2.y - unit * 0.14f),
@@ -458,7 +548,6 @@ fun SakinahFloralBannerOverlay(
             rotationDeg = -18f
         )
 
-        // Kelopak melayang
         drawFloatingPetal(
             center = Offset(w * 0.74f, h * 0.76f),
             size = unit * 0.12f,
@@ -474,9 +563,6 @@ fun SakinahFloralBannerOverlay(
     }
 }
 
-/**
- * Garis pemisah elegan dengan kuntum bunga mungil di tengahnya.
- */
 @Composable
 fun FloralAccentDivider(
     modifier: Modifier = Modifier,
@@ -539,9 +625,6 @@ fun FloralAccentDivider(
     }
 }
 
-/**
- * Emblem bunga mekar mungil untuk ikon brand Sakinah di bilah atas & layar muat.
- */
 @Composable
 fun FloralEmblemBadge(
     size: Dp = 32.dp,
@@ -570,7 +653,7 @@ fun FloralEmblemBadge(
 }
 
 /**
- * Laci pemilihan 4 nuansa tema bunga Sakinah.
+ * Laci pemilihan 10 warna & jenis tema bunga Sakinah (dapat digulir rapi).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -583,40 +666,41 @@ fun FloralThemePickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SakinahSurface,
+        containerColor = currentTheme.bgMid,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FloralEmblemBadge(size = 38.dp, theme = currentTheme)
-                Column {
-                    Text(
-                        text = "Pilih Tema Bunga Sakinah",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = SakinahTextPrimary
-                    )
-                    Text(
-                        text = "Nuansa bunga tampil lembut di seluruh layar & obrolan",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SakinahTextSecondary
-                    )
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FloralEmblemBadge(size = 40.dp, theme = currentTheme)
+                    Column {
+                        Text(
+                            text = "Pilih Warna & Jenis Tema (${SakinahFloralTheme.entries.size})",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = SakinahTextPrimary
+                        )
+                        Text(
+                            text = "4 gaya ornamen bunga & 10 palet warna indah di seluruh tampilan",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SakinahTextSecondary
+                        )
+                    }
                 }
             }
 
-            FloralAccentDivider(theme = currentTheme)
+            item { FloralAccentDivider(theme = currentTheme) }
 
-            SakinahFloralTheme.entries.forEach { option ->
+            items(SakinahFloralTheme.entries, key = { it.id }) { option ->
                 val selected = option == currentTheme
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -646,7 +730,7 @@ fun FloralThemePickerBottomSheet(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(46.dp)
                                     .clip(CircleShape)
                                     .background(Brush.linearGradient(option.heroGradient)),
                                 contentAlignment = Alignment.Center
@@ -658,18 +742,53 @@ fun FloralThemePickerBottomSheet(
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = option.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SakinahTextPrimary
-                                )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = option.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SakinahTextPrimary
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = option.primarySoft,
+                                        border = BorderStroke(0.8.dp, option.border)
+                                    ) {
+                                        Text(
+                                            text = option.patternStyle.label,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = option.primaryDark,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = option.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SakinahTextSecondary
                                 )
+                                // Contoh 4 titik warna palet
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(option.primary, option.petalOuter, option.leafColor, option.stamenGold).forEach { swatch ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(11.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch)
+                                        )
+                                    }
+                                }
                             }
                             if (selected) {
                                 Icon(
@@ -686,14 +805,11 @@ fun FloralThemePickerBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            item { Spacer(modifier = Modifier.height(20.dp)) }
         }
     }
 }
 
-/**
- * Dekorasi bunga tipis untuk melengkapi bilah atas atau bilah navigasi bawah.
- */
 @Composable
 fun FloralStripDecoration(
     modifier: Modifier = Modifier,
