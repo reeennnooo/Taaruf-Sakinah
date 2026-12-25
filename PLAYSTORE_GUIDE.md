@@ -10,15 +10,19 @@ Aplikasi **Sakinah** (`id.sakinah.taaruf`) kini sudah dipisahkan menjadi **2 bui
 
 ---
 
-## Langkah 1 — Unggah 3 Halaman Legal ke Hosting cPanel
-1. Masuk ke **cPanel → File Manager → `public_html`**.
-2. Buat folder baru bernama **`sakinah-legal`** (sehingga alamatnya `https://tokobukusahabatnabi.web-id.id/sakinah-legal/`).
-3. Unggah 3 berkas dari folder `cpanel-backend/legal-pages/` ke dalam `public_html/sakinah-legal/`:
-   - `privacy-policy.html` → `https://tokobukusahabatnabi.web-id.id/sakinah-legal/privacy-policy.html`
-   - `delete-account.html` → `https://tokobukusahabatnabi.web-id.id/sakinah-legal/delete-account.html`
-   - `child-safety.html` → `https://tokobukusahabatnabi.web-id.id/sakinah-legal/child-safety.html`
-4. Unggah juga berkas `cpanel-backend/public/index.php` terbaru ke folder `sakinah-api` agar endpoint **Hapus Akun Permanen** (`POST /auth/delete-account`) langsung aktif.
-5. Pastikan ketiga URL di atas bisa dibuka normal di browser HP/laptop.
+## Langkah 1 — Deploy API & 3 Halaman Legal ke Hosting cPanel
+**Cara Cepat (Otomatis 1 Klik lewat cPanel Git Version Control):**
+- Skrip [`cpanel-backend/deploy-cpanel.sh`](cpanel-backend/deploy-cpanel.sh) sudah diperbarui otomatis! Cukup buka **cPanel → Git™ Version Control → Manage → Pull or Deploy**, klik **Update from Remote** lalu **Deploy HEAD Commit**.
+- Skrip akan otomatis mengunggah `index.php` terbaru ke `public_html/sakinah-api/` **sekaligus** menyalin 3 halaman legal HTML ke `public_html/sakinah-legal/` dan memicu auto-migrasi database!
+
+*(Atau cara manual lewat File Manager: buat folder `public_html/sakinah-legal/`, lalu unggah 3 file dari `cpanel-backend/legal-pages/` ke sana dan `cpanel-backend/public/index.php` ke `public_html/sakinah-api/`.)*
+- `privacy-policy.html` → `https://tokobukusahabatnabi.web-id.id/sakinah-legal/privacy-policy.html`
+- `delete-account.html` → `https://tokobukusahabatnabi.web-id.id/sakinah-legal/delete-account.html`
+- `child-safety.html` → `https://tokobukusahabatnabi.web-id.id/sakinah-legal/child-safety.html`
+
+## Aset Grafis Play Store Siap Unggah (`playstore-assets/`)
+- **Ikon Aplikasi (512 × 512 px, PNG):** `playstore-assets/icon-512x512.png`
+- **Feature Graphic / Banner (1024 × 500 px, PNG):** `playstore-assets/feature-graphic-1024x500.png`
 
 ---
 

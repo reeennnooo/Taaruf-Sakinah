@@ -44,6 +44,22 @@ if [ -f "${SRC_HTACCESS}" ]; then
   mv -f "${TMP_HT}" "${DEPLOY_DIR}/.htaccess"
 fi
 
+# Deploy halaman legal Google Play Store (Kebijakan Privasi, Hapus Akun, Standar Keamanan Anak)
+LEGAL_SRC_DIR="${REPO_DIR}/cpanel-backend/legal-pages"
+LEGAL_DEPLOY_DIR="${SAKINAH_LEGAL_DEPLOY_DIR:-${ACCOUNT_HOME}/public_html/sakinah-legal}"
+if [ -d "${LEGAL_SRC_DIR}" ]; then
+  mkdir -p "${LEGAL_DEPLOY_DIR}"
+  for page in "${LEGAL_SRC_DIR}"/*.html; do
+    [ -f "${page}" ] || continue
+    base="$(basename "${page}")"
+    tmp="${LEGAL_DEPLOY_DIR}/.${base}.deploy.$$"
+    cp -f "${page}" "${tmp}"
+    chmod 644 "${tmp}"
+    mv -f "${tmp}" "${LEGAL_DEPLOY_DIR}/${base}"
+  done
+  echo "Deploy halaman legal selesai ke ${LEGAL_DEPLOY_DIR}"
+fi
+
 # Picu endpoint /health agar auto-migrasi database langsung berjalan
 if command -v curl >/dev/null 2>&1; then
   curl -fsS --max-time 20 "${HEALTH_URL}" >/dev/null || true
