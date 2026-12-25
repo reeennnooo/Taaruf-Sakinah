@@ -69,6 +69,7 @@ import id.sakinah.taaruf.data.model.NadzorScheduleInput
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.PhotoImageHelper
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahGold
 import id.sakinah.taaruf.ui.theme.SakinahGoldBorder
@@ -650,7 +651,7 @@ fun NadzorScheduleBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SakinahBackground,
+        containerColor = LocalFloralTheme.current.bgTop,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     ) {
         Column(

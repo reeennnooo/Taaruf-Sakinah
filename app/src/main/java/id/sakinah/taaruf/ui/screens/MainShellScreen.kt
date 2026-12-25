@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.LocalFlorist
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
@@ -74,7 +75,10 @@ import id.sakinah.taaruf.domain.CompatibilityCalculator
 import id.sakinah.taaruf.ui.components.AppUpdateDialog
 import id.sakinah.taaruf.ui.components.BlockConfirmDialog
 import id.sakinah.taaruf.ui.components.FullBiodataBottomSheet
+import id.sakinah.taaruf.ui.components.FloralEmblemBadge
+import id.sakinah.taaruf.ui.components.FloralThemePickerBottomSheet
 import id.sakinah.taaruf.ui.components.PhotoRequestsBottomSheet
+import id.sakinah.taaruf.ui.components.SakinahFloralBackdrop
 import id.sakinah.taaruf.ui.components.PrivateNotesBottomSheet
 import id.sakinah.taaruf.ui.components.ReportUserDialog
 import id.sakinah.taaruf.ui.components.UpdateAvailableBanner
@@ -84,6 +88,8 @@ import id.sakinah.taaruf.ui.components.launchCustomTabUrl
 import id.sakinah.taaruf.ui.state.SakinahUiState
 import id.sakinah.taaruf.ui.state.SakinahViewModel
 import id.sakinah.taaruf.ui.theme.DangerRed
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
+import id.sakinah.taaruf.ui.theme.LocalOnSelectFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseSoft
@@ -102,6 +108,9 @@ fun SakinahRootScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val floralTheme = LocalFloralTheme.current
+    val onSelectFloralTheme = LocalOnSelectFloralTheme.current
+    var showFloralThemeSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -164,16 +173,21 @@ fun SakinahRootScreen(
     }
 
     if (state.isInitializing) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(SakinahBackground),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = SakinahRose)
+        SakinahFloralBackdrop {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                FloralEmblemBadge(size = 64.dp, theme = floralTheme)
+                Spacer(modifier = Modifier.height(14.dp))
+                CircularProgressIndicator(color = floralTheme.primary)
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("Menyiapkan Sakinah...", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Menyiapkan Taman Sakinah...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = floralTheme.primaryDark,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
         return
@@ -181,9 +195,10 @@ fun SakinahRootScreen(
 
     val currentUser = state.currentUser
     if (currentUser == null) {
+        SakinahFloralBackdrop {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = SakinahBackground
+            containerColor = Color.Transparent
         ) { padding ->
             Column(modifier = Modifier.padding(padding)) {
                 state.availableUpdate?.let { info ->
@@ -208,6 +223,7 @@ fun SakinahRootScreen(
                 }
             }
         }
+        }
         GlobalUpdateDialogHost(
             state = state,
             canInstallPackages = canInstallPackages,
@@ -222,12 +238,13 @@ fun SakinahRootScreen(
 
     // Jika akun yang masuk adalah Super Admin, tampilkan langsung Panel Super Admin
     if (currentUser.isSuperAdmin) {
+        SakinahFloralBackdrop {
         Scaffold(
-            containerColor = SakinahBackground,
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SakinahSurface),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = floralTheme.topBarContainer.copy(alpha = 0.94f)),
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -336,6 +353,7 @@ fun SakinahRootScreen(
                 onConfirm = viewModel::changePassword
             )
         }
+        }
         GlobalUpdateDialogHost(
             state = state,
             canInstallPackages = canInstallPackages,
@@ -400,34 +418,25 @@ fun SakinahRootScreen(
             )
         }
     } else {
+        SakinahFloralBackdrop {
         Scaffold(
-            containerColor = SakinahBackground,
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SakinahSurface),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = floralTheme.topBarContainer.copy(alpha = 0.94f)
+                    ),
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = SakinahRoseSoft
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Favorite,
-                                    contentDescription = null,
-                                    tint = SakinahRose,
-                                    modifier = Modifier
-                                        .padding(6.dp)
-                                        .size(18.dp)
-                                )
-                            }
+                            FloralEmblemBadge(size = 32.dp, theme = floralTheme)
                             Text(
                                 text = "Sakinah",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = SakinahRose,
+                                color = floralTheme.primary,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             if (state.isDemoMode) {
@@ -447,6 +456,13 @@ fun SakinahRootScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showFloralThemeSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFlorist,
+                                contentDescription = "Pilih Tema Bunga",
+                                tint = floralTheme.primary
+                            )
+                        }
                         IconButton(onClick = viewModel::openPhotoRequestsSheet) {
                             BadgedBox(
                                 badge = {
@@ -623,6 +639,15 @@ fun SakinahRootScreen(
                 }
             }
         }
+        }
+    }
+
+    if (showFloralThemeSheet) {
+        FloralThemePickerBottomSheet(
+            currentTheme = floralTheme,
+            onSelectTheme = onSelectFloralTheme,
+            onDismiss = { showFloralThemeSheet = false }
+        )
     }
 
     // -------------------------------------------------------------------------

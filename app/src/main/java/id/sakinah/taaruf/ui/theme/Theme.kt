@@ -5,28 +5,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val SakinahColorScheme = lightColorScheme(
-    primary = SakinahRose,
+private fun buildSakinahColorScheme(floral: SakinahFloralTheme) = lightColorScheme(
+    primary = floral.primary,
     onPrimary = Color.White,
-    primaryContainer = SakinahRoseSoft,
-    onPrimaryContainer = SakinahRoseDark,
-    secondary = SakinahTeal,
+    primaryContainer = floral.primarySoft,
+    onPrimaryContainer = floral.primaryDark,
+    secondary = floral.secondary,
     onSecondary = Color.White,
-    secondaryContainer = SakinahTealSoft,
+    secondaryContainer = floral.secondarySoft,
     onSecondaryContainer = SakinahTealDark,
-    tertiary = SakinahTeal,
+    tertiary = floral.stamenGold,
     onTertiary = Color.White,
-    background = SakinahBackground,
+    background = floral.bgMid,
     onBackground = SakinahTextPrimary,
     surface = SakinahSurface,
     onSurface = SakinahTextPrimary,
-    surfaceVariant = SakinahSurfaceVariant,
+    surfaceVariant = floral.primarySoft.copy(alpha = 0.55f),
     onSurfaceVariant = SakinahTextSecondary,
-    outline = SakinahRoseBorder,
-    outlineVariant = Color(0xFFF6E4EA),
+    outline = floral.border,
+    outlineVariant = floral.primarySoft,
     error = DangerRed,
     onError = Color.White,
     errorContainer = DangerRedSoft,
@@ -42,12 +43,19 @@ val SakinahShapes = Shapes(
 
 @Composable
 fun SakinahTheme(
+    floralTheme: SakinahFloralTheme = SakinahFloralTheme.MAWAR_SAKINAH,
+    onSelectFloralTheme: (SakinahFloralTheme) -> Unit = {},
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = SakinahColorScheme,
-        typography = SakinahTypography,
-        shapes = SakinahShapes,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalFloralTheme provides floralTheme,
+        LocalOnSelectFloralTheme provides onSelectFloralTheme
+    ) {
+        MaterialTheme(
+            colorScheme = buildSakinahColorScheme(floralTheme),
+            typography = SakinahTypography,
+            shapes = SakinahShapes,
+            content = content
+        )
+    }
 }

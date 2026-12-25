@@ -77,6 +77,7 @@ import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.domain.PhotoImageHelper
 import id.sakinah.taaruf.ui.theme.ActiveGreen
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
 import id.sakinah.taaruf.ui.theme.InactiveGray
 import id.sakinah.taaruf.ui.theme.SakinahGold
 import id.sakinah.taaruf.ui.theme.SakinahGoldSoft
@@ -102,34 +103,61 @@ fun SakinahCard(
     containerColor: Color = SakinahSurface,
     borderColor: Color = SakinahRoseBorder,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    showFloralAccent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val floral = LocalFloralTheme.current
+    val resolvedContainer = if (containerColor == SakinahSurface) {
+        SakinahSurface.copy(alpha = 0.94f)
+    } else {
+        containerColor
+    }
+    val resolvedBorder = if (borderColor == SakinahRoseBorder) {
+        floral.border
+    } else {
+        borderColor
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = resolvedContainer),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, resolvedBorder)
     ) {
-        Column(modifier = Modifier.padding(contentPadding), content = content)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (showFloralAccent) {
+                SakinahFloralCardCorner(
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    theme = floral
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content
+            )
+        }
     }
 }
 
 @Composable
 fun SakinahHeroBanner(
     modifier: Modifier = Modifier,
-    gradientColors: List<Color> = listOf(SakinahRoseDark, SakinahRose, SakinahRoseGlow),
+    gradientColors: List<Color>? = null,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val floral = LocalFloralTheme.current
+    val resolvedGradient = gradientColors ?: floral.heroGradient
     Box(
         modifier = modifier
             .fillMaxWidth()
             .shadow(elevation = 6.dp, shape = RoundedCornerShape(24.dp), clip = false)
             .clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(gradientColors))
+            .background(Brush.linearGradient(resolvedGradient))
     ) {
-        // Aksen lingkaran dekoratif lembut di latar banner
+        // Aksen lingkaran dekoratif + rangkaian bunga putih emas lembut di latar banner
         Box(
             modifier = Modifier
                 .size(140.dp)
@@ -146,6 +174,7 @@ fun SakinahHeroBanner(
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.08f))
         )
+        SakinahFloralBannerOverlay(modifier = Modifier.matchParentSize())
         Column(
             modifier = Modifier
                 .fillMaxWidth()

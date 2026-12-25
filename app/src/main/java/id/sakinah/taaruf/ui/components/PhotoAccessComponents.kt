@@ -72,6 +72,7 @@ import id.sakinah.taaruf.data.model.PhotoRequestItem
 import id.sakinah.taaruf.data.model.PhotoRequestsData
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahGold
 import id.sakinah.taaruf.ui.theme.SakinahGoldBorder
 import id.sakinah.taaruf.ui.theme.SakinahGoldSoft
@@ -270,7 +271,7 @@ fun PhotoRequestsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SakinahSurface
+        containerColor = LocalFloralTheme.current.bgTop
     ) {
         LazyColumn(
             modifier = Modifier

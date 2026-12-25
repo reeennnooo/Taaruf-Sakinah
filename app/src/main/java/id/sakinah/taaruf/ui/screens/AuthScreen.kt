@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LocalFlorist
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
@@ -88,9 +89,12 @@ import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.SakinahCard
 import id.sakinah.taaruf.ui.components.SakinahDropdownField
+import id.sakinah.taaruf.ui.components.FloralThemePickerBottomSheet
 import id.sakinah.taaruf.ui.components.SakinahHeroBanner
 import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.DangerRedSoft
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
+import id.sakinah.taaruf.ui.theme.LocalOnSelectFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
@@ -213,7 +217,7 @@ fun AuthScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SakinahBackground)
+            .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -222,9 +226,52 @@ fun AuthScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        val floralTheme = LocalFloralTheme.current
+        val onSelectFloralTheme = LocalOnSelectFloralTheme.current
+        var showThemePicker by remember { mutableStateOf(false) }
+
+        if (showThemePicker) {
+            FloralThemePickerBottomSheet(
+                currentTheme = floralTheme,
+                onSelectTheme = onSelectFloralTheme,
+                onDismiss = { showThemePicker = false }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            Surface(
+                onClick = { showThemePicker = true },
+                shape = RoundedCornerShape(999.dp),
+                color = SakinahSurface.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, floralTheme.border)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocalFlorist,
+                        contentDescription = null,
+                        tint = floralTheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Tema: ${floralTheme.title}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = floralTheme.primaryDark,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         // Hero Header Modern Sakinah
         SakinahHeroBanner(
-            gradientColors = listOf(SakinahRoseDark, SakinahRose, SakinahRoseGlow),
+            gradientColors = LocalFloralTheme.current.heroGradient,
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp)
         ) {
             Column(

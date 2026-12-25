@@ -11,6 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import id.sakinah.taaruf.data.update.AppUpdateNotificationHelper
@@ -22,6 +25,7 @@ import id.sakinah.taaruf.ui.components.PhotoAccessActions
 import kotlinx.coroutines.launch
 import id.sakinah.taaruf.ui.screens.SakinahRootScreen
 import id.sakinah.taaruf.ui.state.SakinahViewModel
+import id.sakinah.taaruf.ui.theme.FloralThemePreferences
 import id.sakinah.taaruf.ui.theme.SakinahTheme
 
 class MainActivity : ComponentActivity() {
@@ -65,7 +69,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            SakinahTheme {
+            var floralTheme by remember { mutableStateOf(FloralThemePreferences.load(applicationContext)) }
+            SakinahTheme(
+                floralTheme = floralTheme,
+                onSelectFloralTheme = { next ->
+                    floralTheme = next
+                    FloralThemePreferences.save(applicationContext, next)
+                }
+            ) {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 CompositionLocalProvider(
                     LocalPhotoAccessActions provides PhotoAccessActions(

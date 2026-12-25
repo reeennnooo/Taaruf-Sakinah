@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import id.sakinah.taaruf.data.model.Profile
 import id.sakinah.taaruf.ui.theme.DangerRed
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
@@ -365,7 +366,7 @@ fun FullBiodataBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SakinahBackground,
+        containerColor = LocalFloralTheme.current.bgTop,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         Column(

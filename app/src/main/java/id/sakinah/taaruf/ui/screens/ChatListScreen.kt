@@ -91,7 +91,7 @@ fun ChatListScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SakinahBackground)
+            .background(Color.Transparent)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)

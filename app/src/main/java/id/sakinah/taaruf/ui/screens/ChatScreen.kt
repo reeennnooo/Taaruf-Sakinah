@@ -71,8 +71,10 @@ import id.sakinah.taaruf.ui.components.ChatMutualNadzorPanel
 import id.sakinah.taaruf.ui.components.LastActiveStatusRow
 import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
+import id.sakinah.taaruf.ui.components.SakinahFloralBackdrop
 import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.DangerRedSoft
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
@@ -139,11 +141,13 @@ fun ChatScreen(
         )
     }
 
+    val floralTheme = LocalFloralTheme.current
+    SakinahFloralBackdrop(theme = floralTheme) {
     Scaffold(
-        containerColor = SakinahBackground,
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = SakinahSurface),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = floralTheme.topBarContainer.copy(alpha = 0.94f)),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -509,6 +513,7 @@ fun ChatScreen(
                 }
             }
         }
+    }
     }
 }
 

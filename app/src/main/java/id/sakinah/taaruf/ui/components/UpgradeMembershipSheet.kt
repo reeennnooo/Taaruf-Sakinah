@@ -66,6 +66,7 @@ import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.ui.theme.ActiveGreen
 import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.DangerRedSoft
+import id.sakinah.taaruf.ui.theme.LocalFloralTheme
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
@@ -106,7 +107,7 @@ fun UpgradeMembershipBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SakinahBackground,
+        containerColor = LocalFloralTheme.current.bgTop,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         Column(
