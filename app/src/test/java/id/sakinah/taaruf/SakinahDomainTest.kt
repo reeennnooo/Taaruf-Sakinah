@@ -1,5 +1,6 @@
 package id.sakinah.taaruf
 
+import id.sakinah.taaruf.data.model.ActivityEventType
 import id.sakinah.taaruf.data.model.BiodataMendalam
 import id.sakinah.taaruf.data.model.ChatModerationException
 import id.sakinah.taaruf.data.model.CiriKarakter
@@ -79,17 +80,24 @@ class SakinahDomainTest {
     }
 
     @Test
-    fun profilePrivacy_hidesFullNameUntilMutualMatch() {
-        val profile = Profile(
+    fun profilePrivacy_showsSakinahInitialsUntilPhotoAndNameApproved() {
+        val hidden = Profile(
             id = "u1",
             name = "Hafshah Maulida",
             gender = "akhwat",
             age = 26,
             city = "Yogyakarta",
-            hideFullNameUntilMatch = true
+            photoAccess = PhotoAccess.NONE
         )
-        assertEquals("H. M.", profile.displayName(isMutualMatch = false))
-        assertEquals("Hafshah Maulida", profile.displayName(isMutualMatch = true))
+        assertEquals("Sakinah H.M.", hidden.displayName(isMutualMatch = false))
+        assertEquals("Sakinah H.M.", hidden.displayName(isMutualMatch = true))
+        assertEquals("HM", hidden.avatarInitials())
+        // Tidak menggandakan awalan bila server sudah menyamarkan
+        assertEquals("Sakinah H.M.", Profile.formatSakinahInitialName("Sakinah H.M."))
+
+        val granted = hidden.copy(photoAccess = PhotoAccess.GRANTED)
+        assertEquals("Hafshah Maulida", granted.displayName(isMutualMatch = false))
+        assertEquals("HM", granted.avatarInitials())
     }
 
     @Test
@@ -390,7 +398,8 @@ class SakinahDomainTest {
         assertFalse(auth.profile.isChatBlocked)
         assertEquals("172", auth.profile.ciriKarakter.tinggiCm)
         assertTrue(auth.profile.hideFullNameUntilMatch)
-        assertEquals("A. F.", auth.profile.displayName(isMutualMatch = false))
+        assertEquals("Ahmad Fauzan", auth.profile.displayName(isMutualMatch = false))
+        assertEquals("Sakinah A.F.", auth.profile.copy(photoAccess = PhotoAccess.NONE).displayName(isMutualMatch = false))
         assertTrue(ActivityStatusFormatter.parseEpochMillis(auth.profile.lastActiveAt) > 0L)
 
         val matchJson = """
@@ -782,6 +791,8 @@ class SakinahDomainTest {
         assertEquals(photo, ikhwan.photoUrl)
 
         val hidden = repo.fetchExploreCandidates().first { it.id == akhwat.id }
+        assertEquals("Sakinah A.F.", hidden.name)
+        assertEquals("Sakinah A.F.", hidden.displayName(false))
         assertEquals("", hidden.photoUrl)
         assertEquals(PhotoAccess.NONE, hidden.photoAccess)
         assertTrue(hidden.canRequestPhoto)
@@ -802,6 +813,8 @@ class SakinahDomainTest {
         repo.signIn("umar.foto@contoh.id", "password123")
         val granted = repo.fetchExploreCandidates().first { it.id == akhwat.id }
         assertEquals(PhotoAccess.GRANTED, granted.photoAccess)
+        assertEquals("Aisyah Foto", granted.name)
+        assertEquals("Aisyah Foto", granted.displayName(false))
         assertEquals(photo, granted.photoUrl)
 
         // Akhwat menolak -> foto kembali tersembunyi, lalu bisa mengajukan lagi
@@ -909,5 +922,59 @@ class SakinahDomainTest {
         assertTrue(adText.contains("Sakinah-latest.apk"))
         assertEquals(5, SakinahConstants.WA_SHARE_TARGET_GROUPS)
         assertEquals(2, SakinahConstants.WA_SHARE_BONUS_LIKES)
+    }
+
+    @Test
+    fun demoActivityNotifications_notifyBiodataViewLikeMatchChatAndPhotoNamePermission() = runBlocking {
+        val repo = DemoSakinahRepository()
+        val akhwat = repo.signUp(
+            SignUpInput(
+                email = "fatimah.notif@contoh.id", password = "password123", name = "Fatimah Az-Zahra",
+                gender = Gender.AKHWAT, age = 24, city = "Surabaya", photoUrl = ""
+            )
+        )
+        val ikhwan = repo.signUp(
+            SignUpInput(
+                email = "bilal.notif@contoh.id", password = "password123", name = "Bilal Bin Rabah",
+                gender = Gender.IKHWAN, age = 27, city = "Surabaya", photoUrl = ""
+            )
+        )
+
+        // 1. Ikhwan melihat biodata, menyukai, dan meminta izin foto & nama (meski akhwat belum unggah foto)
+        val target = repo.fetchExploreCandidates().first { it.id == akhwat.id }
+        assertEquals("Sakinah F.A.", target.displayName(false))
+        assertTrue(target.canRequestPhoto)
+
+        repo.recordBiodataView(akhwat.id)
+        repo.likeProfile(target)
+        repo.requestPhotoAccess(akhwat.id)
+        repo.sendMessage(akhwat.id, "Assalamu'alaikum warahmatullahi wabarakatuh.")
+
+        // 2. Akhwat masuk & menerima seluruh notifikasi aktivitas dengan nama inisial "Sakinah B.B.R."
+        repo.signIn("fatimah.notif@contoh.id", "password123")
+        val akhwatNotifs = repo.fetchActivityNotifications()
+        val types = akhwatNotifs.map { it.eventType }.toSet()
+        assertTrue(ActivityEventType.BIODATA_VIEW in types)
+        assertTrue(ActivityEventType.LIKE in types)
+        assertTrue(ActivityEventType.PHOTO_REQUEST in types)
+        assertTrue(ActivityEventType.CHAT_MESSAGE in types)
+        assertTrue(akhwatNotifs.all { it.actorName == "Sakinah B.B.R." && !it.isRead })
+
+        // 3. Akhwat menyetujui izin foto & nama + menyukai balik -> Ikhwan mendapat notifikasi & melihat nama asli!
+        val reqId = repo.fetchPhotoRequests().incoming.first().id
+        repo.respondPhotoRequest(reqId, approve = true)
+        repo.likeProfile(ikhwan)
+        repo.markNotificationsRead(null)
+        assertTrue(repo.fetchActivityNotifications().all { it.isRead })
+
+        repo.signIn("bilal.notif@contoh.id", "password123")
+        val ikhwanNotifs = repo.fetchActivityNotifications()
+        val ikhwanTypes = ikhwanNotifs.map { it.eventType }.toSet()
+        assertTrue(ActivityEventType.PHOTO_APPROVED in ikhwanTypes)
+        assertTrue(ActivityEventType.MUTUAL_MATCH in ikhwanTypes)
+        // Karena Akhwat sudah mengizinkan, nama asli Akhwat tampil!
+        assertTrue(ikhwanNotifs.any { it.actorName == "Fatimah Az-Zahra" })
+        val revealedInMatches = repo.fetchMatches().first { it.profile.id == akhwat.id }.profile
+        assertEquals("Fatimah Az-Zahra", revealedInMatches.displayName(true))
     }
 }

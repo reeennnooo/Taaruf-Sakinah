@@ -263,32 +263,52 @@ data class Profile(
     val isSuperAdmin: Boolean get() = roleEnum == UserRole.SUPER_ADMIN
     val hasPhoto: Boolean get() = photoUrl.isNotBlank()
 
+    /** Identitas asli (foto & nama asli) boleh dilihat (profil sendiri, Super Admin, atau sudah diizinkan pemilik). */
+    val isIdentityRevealed: Boolean get() = photoAccess == PhotoAccess.GRANTED
+
     /** Pemilik profil sudah mengunggah foto (walau mungkin belum diizinkan untuk dilihat). */
     val photoAvailable: Boolean get() = hasPhotoUploaded || photoUrl.isNotBlank()
+
+    /** Pengguna dapat mengajukan permintaan izin melihat foto & nama asli. */
     val canRequestPhoto: Boolean
-        get() = photoAvailable && !hasPhoto &&
+        get() = !isIdentityRevealed &&
             (photoAccess == PhotoAccess.NONE || photoAccess == PhotoAccess.DECLINED)
-    val isPhotoPending: Boolean get() = photoAccess == PhotoAccess.PENDING && !hasPhoto
+
+    val isPhotoPending: Boolean get() = photoAccess == PhotoAccess.PENDING
 
     /**
-     * Jika peserta mengaktifkan privasi sembunyikan nama lengkap sebelum saling cocok,
-     * hanya inisial yang ditampilkan hingga kedua pihak saling cocok.
+     * Nama peserta selalu tampil sebagai "Sakinah <Inisial>" (mis. "Sakinah A.F.")
+     * hingga pemilik profil menyetujui permintaan izin melihat foto & nama asli.
      */
-    fun displayName(isMutualMatch: Boolean): String {
-        if (!hideFullNameUntilMatch || isMutualMatch) return name
-        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (parts.isEmpty()) return "Peserta"
-        return parts.joinToString(" ") { part -> "${part.first().uppercaseChar()}." }
+    fun displayName(@Suppress("UNUSED_PARAMETER") isMutualMatch: Boolean = false): String {
+        if (isIdentityRevealed) return name
+        return formatSakinahInitialName(name)
     }
 
-    fun avatarInitials(isMutualMatch: Boolean): String {
+    fun avatarInitials(isMutualMatch: Boolean = false): String {
         val visible = displayName(isMutualMatch)
-        val letters = visible.split(Regex("\\s+"))
+        val stripped = visible.removePrefix("Sakinah ").trim()
+        val letters = stripped.split(Regex("[\\s.]+"))
             .mapNotNull { it.firstOrNull { ch -> ch.isLetter() }?.uppercaseChar() }
         return when {
             letters.size >= 2 -> "${letters[0]}${letters[1]}"
             letters.size == 1 -> "${letters[0]}"
             else -> "S"
+        }
+    }
+
+    companion object {
+        private val ALREADY_MASKED_REGEX = Regex("^Sakinah\\s+([A-Z]\\.)+$")
+
+        fun formatSakinahInitialName(rawName: String): String {
+            val trimmed = rawName.trim()
+            if (trimmed.isEmpty()) return "Sakinah"
+            if (ALREADY_MASKED_REGEX.matches(trimmed)) return trimmed
+            val parts = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val initials = parts.mapNotNull { part ->
+                part.firstOrNull { it.isLetter() }?.uppercaseChar()?.let { "$it." }
+            }.take(4)
+            return if (initials.isEmpty()) "Sakinah" else "Sakinah ${initials.joinToString("")}"
         }
     }
 
@@ -665,4 +685,29 @@ data class ShareBonusResult(
     @SerialName("reward_granted") val rewardGranted: Boolean = false,
     @SerialName("reward_amount") val rewardAmount: Int = 0,
     @SerialName("message") val message: String = ""
+)
+
+
+object ActivityEventType {
+    const val BIODATA_VIEW = "biodata_view"
+    const val LIKE = "like"
+    const val MUTUAL_MATCH = "mutual_match"
+    const val CHAT_MESSAGE = "chat_message"
+    const val PHOTO_REQUEST = "photo_request"
+    const val PHOTO_APPROVED = "photo_approved"
+    const val PHOTO_DECLINED = "photo_declined"
+    const val NADZOR_UPDATE = "nadzor_update"
+}
+
+@Serializable
+data class ActivityNotificationItem(
+    @SerialName("id") val id: String,
+    @SerialName("event_type") val eventType: String = "",
+    @SerialName("actor_id") val actorId: String? = null,
+    @SerialName("actor_name") val actorName: String = "",
+    @SerialName("actor_gender") val actorGender: String = "",
+    @SerialName("title") val title: String = "",
+    @SerialName("body") val body: String = "",
+    @SerialName("is_read") val isRead: Boolean = false,
+    @SerialName("created_at") val createdAt: String = ""
 )

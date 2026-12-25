@@ -606,10 +606,10 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             PrivacyToggleRow(
-                title = "Sembunyikan nama lengkap sebelum saling cocok",
-                subtitle = "Hanya menampilkan inisial Anda (mis. ${currentDraftProfile().displayName(false)}) di tab Jelajahi hingga saling cocok.",
-                checked = hideFullNameUntilMatch,
-                onCheckedChange = { hideFullNameUntilMatch = it }
+                title = "Privasi Nama Inisial Sakinah (Aktif Otomatis)",
+                subtitle = "Peserta lain melihat nama Anda sebagai ${Profile.formatSakinahInitialName(name)} sampai Anda mengizinkan permintaan lihat foto & nama asli.",
+                checked = true,
+                onCheckedChange = { hideFullNameUntilMatch = true }
             )
 
             HorizontalDivider(

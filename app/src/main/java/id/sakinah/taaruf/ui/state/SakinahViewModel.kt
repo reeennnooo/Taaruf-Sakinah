@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import id.sakinah.taaruf.BuildConfig
+import id.sakinah.taaruf.data.model.ActivityNotificationItem
 import id.sakinah.taaruf.data.model.AdminPaymentItem
 import id.sakinah.taaruf.data.model.AdminReportItem
 import id.sakinah.taaruf.data.model.BlockedUserSummary
@@ -125,8 +126,9 @@ data class SakinahUiState(
     val downloadedApkPath: String? = null,
     val updateError: String? = null,
 
-    // Izin Melihat Foto
+    // Izin Melihat Foto & Nama Asli + Notifikasi Aktivitas Peserta
     val photoRequests: PhotoRequestsData = PhotoRequestsData(),
+    val activityNotifications: List<ActivityNotificationItem> = emptyList(),
     val showPhotoRequestsSheet: Boolean = false,
     val photoActionIds: Set<String> = emptySet(),
 
@@ -145,6 +147,12 @@ data class SakinahUiState(
 
     val pendingPhotoRequestCount: Int
         get() = photoRequests.pendingIncoming.size
+
+    val unreadActivityCount: Int
+        get() = activityNotifications.count { !it.isRead }
+
+    val totalNotificationBadgeCount: Int
+        get() = maxOf(unreadActivityCount, pendingPhotoRequestCount)
 
     val filteredExploreCandidates: List<Profile>
         get() {
@@ -221,7 +229,7 @@ data class PhotoNotificationEvent(
     val openPhotoSheet: Boolean = true
 )
 
-private const val PHOTO_POLL_INTERVAL_MS = 45_000L
+private const val PHOTO_POLL_INTERVAL_MS = 20_000L
 private const val PHOTO_NOTIFICATION_ID_REQUEST = 20262
 private const val PHOTO_NOTIFICATION_ID_RESULT = 20300
 
@@ -240,11 +248,19 @@ class SakinahViewModel(
     private var photoPollJob: Job? = null
     private var knownPendingIncoming: Set<String>? = null
     private var knownOutgoingStatus: Map<String, String>? = null
+    private var activityNotificationsActive: Boolean = false
 
     private val _photoEvents = MutableSharedFlow<PhotoNotificationEvent>(extraBufferCapacity = 8)
 
-    /** Peristiwa untuk ditampilkan sebagai notifikasi sistem (permintaan / jawaban izin foto). */
+    /** Peristiwa untuk ditampilkan sebagai notifikasi sistem (permintaan / jawaban izin foto & nama). */
     val photoEvents: SharedFlow<PhotoNotificationEvent> = _photoEvents.asSharedFlow()
+
+    private val _activityNotificationEvents =
+        MutableSharedFlow<List<ActivityNotificationItem>>(extraBufferCapacity = 8)
+
+    /** Notifikasi aktivitas terbaru (biodata dilihat, disukai, cocok, pesan baru, nadzor, izin foto/nama). */
+    val activityNotificationEvents: SharedFlow<List<ActivityNotificationItem>> =
+        _activityNotificationEvents.asSharedFlow()
 
     init {
         checkExistingSession()
@@ -1015,8 +1031,18 @@ class SakinahViewModel(
     // MODERASI (LAPOR & BLOKIR)
     // -------------------------------------------------------------------------
 
+    fun recordBiodataView(profile: Profile) {
+        val me = _uiState.value.currentUser
+        if (me != null && !me.isSuperAdmin && profile.id != me.id) {
+            viewModelScope.launch {
+                runCatching { repository.recordBiodataView(profile.id) }
+            }
+        }
+    }
+
     fun openBiodataSheet(profile: Profile, isMutualMatch: Boolean) {
         _uiState.update { it.copy(biodataSheetTarget = profile to isMutualMatch) }
+        recordBiodataView(profile)
     }
 
     fun closeBiodataSheet() {
@@ -1556,6 +1582,7 @@ class SakinahViewModel(
         photoPollJob = viewModelScope.launch {
             while (isActive && _uiState.value.currentUser != null) {
                 if (_uiState.value.currentUser?.isSuperAdmin != true) {
+                    runCatching { syncActivityNotifications() }
                     runCatching { syncPhotoRequests() }
                 }
                 delay(PHOTO_POLL_INTERVAL_MS)
@@ -1570,16 +1597,16 @@ class SakinahViewModel(
         val previousOutgoing = knownOutgoingStatus
 
         val newPending = data.pendingIncoming.filter { previousPending == null || it.id !in previousPending }
-        if (newPending.isNotEmpty()) {
+        if (newPending.isNotEmpty() && !activityNotificationsActive) {
             val text = if (newPending.size == 1) {
-                "${newPending.first().peerName} memohon izin untuk melihat foto Anda. Ketuk untuk menyetujui atau menolak."
+                "${newPending.first().peerName} memohon izin untuk melihat foto & nama asli Anda. Ketuk untuk menyetujui atau menolak."
             } else {
-                "Ada ${newPending.size} permohonan izin melihat foto Anda. Ketuk untuk menanggapi."
+                "Ada ${newPending.size} permohonan izin melihat foto & nama asli Anda. Ketuk untuk menanggapi."
             }
             _photoEvents.tryEmit(
                 PhotoNotificationEvent(
                     id = PHOTO_NOTIFICATION_ID_REQUEST,
-                    title = "Permohonan Izin Melihat Foto",
+                    title = "Permohonan Izin Foto & Nama",
                     text = text
                 )
             )
@@ -1592,14 +1619,14 @@ class SakinahViewModel(
                 .forEach { item ->
                     outcomeChanged = true
                     val approved = item.status == "approved"
-                    _photoEvents.tryEmit(
+                    if (!activityNotificationsActive) _photoEvents.tryEmit(
                         PhotoNotificationEvent(
                             id = PHOTO_NOTIFICATION_ID_RESULT + item.id.hashCode().and(0xFFF),
-                            title = if (approved) "Foto Telah Diizinkan" else "Permohonan Foto Belum Disetujui",
+                            title = if (approved) "Foto & Nama Asli Diizinkan" else "Permohonan Foto Belum Disetujui",
                             text = if (approved) {
-                                "${item.peerName} mengizinkan Anda melihat fotonya. Ketuk untuk membuka."
+                                "${item.peerName} mengizinkan Anda melihat foto & nama aslinya. Ketuk untuk membuka."
                             } else {
-                                "${item.peerName} belum berkenan memperlihatkan fotonya saat ini. Mohon dimaklumi."
+                                "${item.peerName} belum berkenan membuka foto & nama aslinya saat ini. Mohon dimaklumi."
                             },
                             openPhotoSheet = false
                         )
@@ -1625,9 +1652,55 @@ class SakinahViewModel(
         }
     }
 
+    private suspend fun syncActivityNotifications() {
+        val items = repository.fetchActivityNotifications()
+        activityNotificationsActive = true
+        _uiState.update { it.copy(activityNotifications = items) }
+        val unread = items.filter { !it.isRead }
+        if (unread.isNotEmpty()) {
+            _activityNotificationEvents.tryEmit(unread)
+        }
+    }
+
+    fun refreshActivityNotifications() {
+        if (_uiState.value.currentUser == null) return
+        viewModelScope.launch {
+            runCatching { syncActivityNotifications() }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        viewModelScope.launch {
+            runCatching { repository.markNotificationsRead(null) }
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            activityNotifications = state.activityNotifications.map { it.copy(isRead = true) }
+                        )
+                    }
+                }
+        }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            runCatching { repository.markNotificationsRead(notificationId) }
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            activityNotifications = state.activityNotifications.map {
+                                if (it.id == notificationId) it.copy(isRead = true) else it
+                            }
+                        )
+                    }
+                }
+        }
+    }
+
     fun openPhotoRequestsSheet() {
         _uiState.update { it.copy(showPhotoRequestsSheet = true) }
         refreshPhotoRequests()
+        refreshActivityNotifications()
     }
 
     fun closePhotoRequestsSheet() {
@@ -1644,7 +1717,7 @@ class SakinahViewModel(
                     _uiState.update {
                         it.copy(
                             photoActionIds = it.photoActionIds - owner.id,
-                            snackbarMessage = "Permohonan izin melihat foto telah dikirim. Mohon menunggu persetujuan beliau."
+                            snackbarMessage = "Permohonan izin melihat foto & nama asli telah dikirim. Mohon menunggu persetujuan beliau."
                         ).withPhotoAccess(owner.id, PhotoAccess.PENDING)
                     }
                     refreshPhotoRequests()
@@ -1675,7 +1748,7 @@ class SakinahViewModel(
                             photoActionIds = state.photoActionIds - item.id,
                             photoRequests = state.photoRequests.copy(incoming = updatedIncoming),
                             snackbarMessage = if (approve) {
-                                "Alhamdulillah, ${item.peerName} kini dapat melihat foto Anda."
+                                "Alhamdulillah, ${item.peerName} kini dapat melihat foto & nama asli Anda."
                             } else {
                                 "Permohonan dari ${item.peerName} telah Anda tolak dengan baik."
                             }
@@ -1737,6 +1810,7 @@ class SakinahViewModel(
         super.onCleared()
         heartbeatJob?.cancel()
         chatObserverJob?.cancel()
+        photoPollJob?.cancel()
     }
 
     class Factory(

@@ -210,7 +210,7 @@ function formatProfileRow(array $row, bool $includeWaliSecret = false): array {
     $rawWaliName = trim((string) ($row['wali_name'] ?? ''));
     return [
         'id'                         => (string) $row['id'],
-        'name'                       => (string) $row['name'],
+        'name'                       => $includeWaliSecret ? (string) $row['name'] : maskPersonName((string) $row['name']),
         'role'                       => (string) ($row['role'] ?? 'user'),
         'gender'                     => (string) $row['gender'],
         'age'                        => (int) $row['age'],
@@ -263,7 +263,7 @@ function attachPhotoAccess(PDO $pdo, array $profiles, string $viewerId): array {
     $ids = array_values(array_unique($ids));
     $in = implode(',', array_fill(0, count($ids), '?'));
     $stmt = $pdo->prepare(
-        "SELECT r.owner_id, r.status, p.photo_url
+        "SELECT r.owner_id, r.status, p.name, p.photo_url
          FROM photo_access_requests r
          INNER JOIN profiles p ON p.id = r.owner_id
          WHERE r.requester_id = ? AND r.owner_id IN ($in)"
@@ -278,13 +278,10 @@ function attachPhotoAccess(PDO $pdo, array $profiles, string $viewerId): array {
         if ($pid === '' || $pid === $viewerId) {
             continue;
         }
-        if (empty($pr['has_photo'])) {
-            $profiles[$i]['photo_access'] = 'unavailable';
-            continue;
-        }
         $status = $byOwner[$pid]['status'] ?? null;
         if ($status === 'approved') {
             $profiles[$i]['photo_access'] = 'granted';
+            $profiles[$i]['name'] = (string) ($byOwner[$pid]['name'] ?? $profiles[$i]['name']);
             $profiles[$i]['photo_url'] = (string) ($byOwner[$pid]['photo_url'] ?? '');
         } elseif ($status === 'pending') {
             $profiles[$i]['photo_access'] = 'pending';
@@ -298,14 +295,88 @@ function attachPhotoAccess(PDO $pdo, array $profiles, string $viewerId): array {
 }
 
 function maskPersonName(string $name): string {
-    $parts = preg_split('/\s+/u', trim($name)) ?: [];
+    $trimmed = trim($name);
+    if ($trimmed === '') {
+        return 'Sakinah';
+    }
+    if (preg_match('/^Sakinah\s+([A-Z]\.)+$/u', $trimmed) === 1) {
+        return $trimmed;
+    }
+    $parts = preg_split('/\s+/u', $trimmed) ?: [];
     $initials = [];
     foreach ($parts as $part) {
-        if ($part !== '') {
-            $initials[] = mb_strtoupper(mb_substr($part, 0, 1)) . '.';
+        if ($part !== '' && preg_match('/\p{L}/u', $part, $m) === 1) {
+            $initials[] = mb_strtoupper($m[0]) . '.';
+            if (count($initials) >= 4) {
+                break;
+            }
         }
     }
-    return $initials === [] ? 'Calon' : implode(' ', $initials);
+    return $initials === [] ? 'Sakinah' : ('Sakinah ' . implode('', $initials));
+}
+
+function resolveVisibleActorName(PDO $pdo, string $actorId, string $recipientId): string {
+    $stmt = $pdo->prepare(
+        "SELECT p.name,
+                EXISTS(
+                    SELECT 1 FROM photo_access_requests r
+                    WHERE r.requester_id = ? AND r.owner_id = p.id AND r.status = 'approved'
+                ) AS is_granted
+         FROM profiles p
+         WHERE p.id = ?
+         LIMIT 1"
+    );
+    $stmt->execute([$recipientId, $actorId]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        return 'Peserta Sakinah';
+    }
+    return ((int) $row['is_granted']) === 1
+        ? (string) $row['name']
+        : maskPersonName((string) $row['name']);
+}
+
+function createActivityNotification(
+    PDO $pdo,
+    string $recipientId,
+    ?string $actorId,
+    string $eventType,
+    string $title,
+    string $body,
+    int $dedupeMinutes = 0
+): void {
+    if ($recipientId === '' || ($actorId !== null && $recipientId === $actorId)) {
+        return;
+    }
+    try {
+        if ($dedupeMinutes > 0 && $actorId !== null) {
+            $chk = $pdo->prepare(
+                'SELECT 1 FROM activity_notifications
+                 WHERE recipient_id = ? AND actor_id = ? AND event_type = ?
+                   AND created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? MINUTE)
+                 LIMIT 1'
+            );
+            $chk->execute([$recipientId, $actorId, $eventType, $dedupeMinutes]);
+            if ($chk->fetchColumn()) {
+                return;
+            }
+        }
+        $ins = $pdo->prepare(
+            'INSERT INTO activity_notifications
+                (id, recipient_id, actor_id, event_type, title, body, is_read, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, 0, UTC_TIMESTAMP())'
+        );
+        $ins->execute([
+            generateUuidV4(),
+            $recipientId,
+            $actorId,
+            $eventType,
+            mb_substr($title, 0, 160),
+            mb_substr($body, 0, 1000),
+        ]);
+    } catch (Throwable $e) {
+        // Jangan gagalkan aksi utama bila pencatatan notifikasi bermasalah
+    }
 }
 
 function formatMessageRow(array $row): array {
@@ -390,7 +461,7 @@ function connectDb(array $config): PDO {
 // 2B. AUTO-MIGRASI SKEMA DATABASE (IDEMPOTEN & BERBASIS VERSI)
 // -----------------------------------------------------------------------------
 
-const SCHEMA_VERSION = '2026_12_24_005_like_quotas_wa_share_bonus';
+const SCHEMA_VERSION = '2026_12_25_006_activity_notifications';
 
 function getSchemaMigrations(): array {
     return [
@@ -453,6 +524,25 @@ function getSchemaMigrations(): array {
         '2026_12_24_005_like_quotas_wa_share_bonus' => [
             "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bonus_like_quota INT UNSIGNED NOT NULL DEFAULT 0 AFTER plan_tier",
             "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS wa_share_progress TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER bonus_like_quota",
+        ],
+        '2026_12_25_006_activity_notifications' => [
+            "CREATE TABLE IF NOT EXISTS activity_notifications (
+                id CHAR(36) NOT NULL,
+                recipient_id CHAR(36) NOT NULL,
+                actor_id CHAR(36) NULL,
+                event_type VARCHAR(40) NOT NULL,
+                title VARCHAR(160) NOT NULL,
+                body TEXT NOT NULL,
+                is_read TINYINT(1) NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_notif_recipient_time (recipient_id, is_read, created_at),
+                KEY idx_notif_dedupe (recipient_id, actor_id, event_type, created_at),
+                CONSTRAINT fk_notif_recipient
+                    FOREIGN KEY (recipient_id) REFERENCES profiles (id) ON DELETE CASCADE,
+                CONSTRAINT fk_notif_actor
+                    FOREIGN KEY (actor_id) REFERENCES profiles (id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ],
     ];
 }
@@ -1286,6 +1376,28 @@ try {
             throw $e;
         }
 
+        if (!$alreadyLiked) {
+            if ($isMutual) {
+                createActivityNotification(
+                    $pdo,
+                    $targetId,
+                    $meId,
+                    'mutual_match',
+                    "Saling Cocok Ta'aruf!",
+                    "Alhamdulillah, Anda dan {{ACTOR}} kini saling cocok! Ruang obrolan & Nadzor telah terbuka."
+                );
+            } else {
+                createActivityNotification(
+                    $pdo,
+                    $targetId,
+                    $meId,
+                    'like',
+                    'Ada yang Menyukai Profil Anda',
+                    "{{ACTOR}} menyukai profil ta'aruf Anda. Buka Sakinah untuk melihat biodatanya."
+                );
+            }
+        }
+
         respond(['is_mutual_match' => $isMutual]);
     }
 
@@ -1637,6 +1749,16 @@ try {
             throw $e;
         }
 
+        $snippet = mb_strlen($content) > 90 ? (mb_substr($content, 0, 87) . '...') : $content;
+        createActivityNotification(
+            $pdo,
+            $partnerId,
+            $meId,
+            'chat_message',
+            'Pesan Baru dari {{ACTOR}}',
+            $snippet
+        );
+
         respond(formatMessageRow($row), 201);
     }
 
@@ -1783,6 +1905,19 @@ try {
             $finalNotes,
         ]);
 
+        $hasSched = $finalDay !== '' && $finalDate > 0 && $finalMonth !== '' && $finalTime !== '';
+        $nadzorBody = $hasSched
+            ? "{{ACTOR}} mengajukan jadwal Nadzor ($finalDay, $finalDate $finalMonth $finalYear • $finalTime) dan meminta kontak Wali."
+            : "{{ACTOR}} menekan Hubungi Wali untuk melanjutkan proses ta'aruf.";
+        createActivityNotification(
+            $pdo,
+            $partnerId,
+            $meId,
+            'nadzor_update',
+            $hasSched ? 'Jadwal Nadzor Diajukan' : 'Permintaan Kontak Wali',
+            $nadzorBody
+        );
+
         $akhwatWaliWa = trim((string) ($partnerRow['wali_whatsapp'] ?? ''));
         $akhwatWaliName = trim((string) ($partnerRow['wali_name'] ?? ''));
 
@@ -1802,27 +1937,29 @@ try {
         ]);
     }
 
-    // ---- IZIN LIHAT FOTO: DAFTAR (masuk & keluar) ----
+    // ---- IZIN LIHAT FOTO & NAMA ASLI: DAFTAR (masuk & keluar) ----
     if ($route === 'photo-requests' && $method === 'GET') {
         $inStmt = $pdo->prepare(
-            'SELECT r.id, r.status, r.created_at, r.updated_at,
-                    p.id AS peer_id, p.name, p.gender, p.age, p.city, p.hide_full_name_until_match,
-                    EXISTS(SELECT 1 FROM likes a WHERE a.from_user_id = p.id AND a.to_user_id = ?) AND
-                    EXISTS(SELECT 1 FROM likes b WHERE b.from_user_id = ? AND b.to_user_id = p.id) AS is_mutual
+            "SELECT r.id, r.status, r.created_at, r.updated_at,
+                    p.id AS peer_id, p.name, p.gender, p.age, p.city,
+                    EXISTS(
+                        SELECT 1 FROM photo_access_requests rev
+                        WHERE rev.requester_id = ? AND rev.owner_id = p.id AND rev.status = 'approved'
+                    ) AS peer_granted_me
              FROM photo_access_requests r
              INNER JOIN profiles p ON p.id = r.requester_id
              WHERE r.owner_id = ?
-             ORDER BY (r.status = \'pending\') DESC, r.updated_at DESC
-             LIMIT 100'
+             ORDER BY (r.status = 'pending') DESC, r.updated_at DESC
+             LIMIT 100"
         );
-        $inStmt->execute([$meId, $meId, $meId]);
+        $inStmt->execute([$meId, $meId]);
         $incoming = [];
         foreach ($inStmt->fetchAll() as $row) {
-            $hide = ((int) $row['hide_full_name_until_match']) === 1 && ((int) $row['is_mutual']) !== 1;
+            $revealed = ((int) $row['peer_granted_me']) === 1;
             $incoming[] = [
                 'id'           => (string) $row['id'],
                 'peer_id'      => (string) $row['peer_id'],
-                'peer_name'    => $hide ? maskPersonName((string) $row['name']) : (string) $row['name'],
+                'peer_name'    => $revealed ? (string) $row['name'] : maskPersonName((string) $row['name']),
                 'peer_gender'  => (string) $row['gender'],
                 'peer_age'     => (int) $row['age'],
                 'peer_city'    => (string) $row['city'],
@@ -1834,23 +1971,21 @@ try {
 
         $outStmt = $pdo->prepare(
             'SELECT r.id, r.status, r.created_at, r.updated_at,
-                    p.id AS peer_id, p.name, p.gender, p.age, p.city, p.hide_full_name_until_match,
-                    EXISTS(SELECT 1 FROM likes a WHERE a.from_user_id = p.id AND a.to_user_id = ?) AND
-                    EXISTS(SELECT 1 FROM likes b WHERE b.from_user_id = ? AND b.to_user_id = p.id) AS is_mutual
+                    p.id AS peer_id, p.name, p.gender, p.age, p.city
              FROM photo_access_requests r
              INNER JOIN profiles p ON p.id = r.owner_id
              WHERE r.requester_id = ?
              ORDER BY r.updated_at DESC
              LIMIT 100'
         );
-        $outStmt->execute([$meId, $meId, $meId]);
+        $outStmt->execute([$meId]);
         $outgoing = [];
         foreach ($outStmt->fetchAll() as $row) {
-            $hide = ((int) $row['hide_full_name_until_match']) === 1 && ((int) $row['is_mutual']) !== 1;
+            $revealed = ((string) $row['status']) === 'approved';
             $outgoing[] = [
                 'id'           => (string) $row['id'],
                 'peer_id'      => (string) $row['peer_id'],
-                'peer_name'    => $hide ? maskPersonName((string) $row['name']) : (string) $row['name'],
+                'peer_name'    => $revealed ? (string) $row['name'] : maskPersonName((string) $row['name']),
                 'peer_gender'  => (string) $row['gender'],
                 'peer_age'     => (int) $row['age'],
                 'peer_city'    => (string) $row['city'],
@@ -1862,7 +1997,7 @@ try {
         respond(['incoming' => $incoming, 'outgoing' => $outgoing]);
     }
 
-    // ---- IZIN LIHAT FOTO: AJUKAN PERMINTAAN ----
+    // ---- IZIN LIHAT FOTO & NAMA ASLI: AJUKAN PERMINTAAN ----
     if ($route === 'photo-requests/create' && $method === 'POST') {
         $body = readJsonBody();
         $ownerId = trim((string) ($body['owner_id'] ?? ''));
@@ -1872,13 +2007,10 @@ try {
         $me = fetchProfileById($pdo, $meId);
         $owner = fetchProfileById($pdo, $ownerId);
         if (!$me || !$owner || $owner['role'] === 'super_admin' || $me['gender'] === $owner['gender']) {
-            respondError('Permintaan foto hanya dapat diajukan kepada calon lawan jenis.', 400);
+            respondError('Permintaan izin hanya dapat diajukan kepada calon lawan jenis.', 400);
         }
         if (isBlockedBetween($pdo, $meId, $ownerId)) {
             respondError('Permintaan tidak dapat diproses.', 403);
-        }
-        if (empty($owner['has_photo'])) {
-            respondError('Calon pasangan belum mengunggah foto.', 400);
         }
 
         $exStmt = $pdo->prepare('SELECT id, status FROM photo_access_requests WHERE requester_id = ? AND owner_id = ? LIMIT 1');
@@ -1888,6 +2020,14 @@ try {
             if ($existing['status'] === 'declined') {
                 $upd = $pdo->prepare("UPDATE photo_access_requests SET status = 'pending', updated_at = UTC_TIMESTAMP() WHERE id = ?");
                 $upd->execute([(string) $existing['id']]);
+                createActivityNotification(
+                    $pdo,
+                    $ownerId,
+                    $meId,
+                    'photo_request',
+                    'Permohonan Izin Foto & Nama',
+                    '{{ACTOR}} kembali memohon izin untuk melihat foto dan nama asli Anda.'
+                );
                 respond(['id' => (string) $existing['id'], 'status' => 'pending']);
             }
             respond(['id' => (string) $existing['id'], 'status' => (string) $existing['status']]);
@@ -1898,10 +2038,18 @@ try {
              VALUES (?, ?, ?, 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP())"
         );
         $ins->execute([$newId, $meId, $ownerId]);
+        createActivityNotification(
+            $pdo,
+            $ownerId,
+            $meId,
+            'photo_request',
+            'Permohonan Izin Foto & Nama',
+            '{{ACTOR}} memohon izin untuk melihat foto dan nama asli Anda.'
+        );
         respond(['id' => $newId, 'status' => 'pending']);
     }
 
-    // ---- IZIN LIHAT FOTO: SETUJUI / TOLAK (oleh pemilik foto) ----
+    // ---- IZIN LIHAT FOTO & NAMA ASLI: SETUJUI / TOLAK (oleh pemilik) ----
     if ($route === 'photo-requests/respond' && $method === 'POST') {
         $body = readJsonBody();
         $requestId = trim((string) ($body['request_id'] ?? ''));
@@ -1909,7 +2057,7 @@ try {
         if ($requestId === '') {
             respondError('Permintaan tidak ditemukan.', 400);
         }
-        $find = $pdo->prepare('SELECT id, owner_id FROM photo_access_requests WHERE id = ? LIMIT 1');
+        $find = $pdo->prepare('SELECT id, owner_id, requester_id FROM photo_access_requests WHERE id = ? LIMIT 1');
         $find->execute([$requestId]);
         $reqRow = $find->fetch();
         if (!$reqRow || (string) $reqRow['owner_id'] !== $meId) {
@@ -1918,7 +2066,102 @@ try {
         $newStatus = $approve ? 'approved' : 'declined';
         $upd = $pdo->prepare('UPDATE photo_access_requests SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?');
         $upd->execute([$newStatus, $requestId]);
+
+        $requesterId = (string) $reqRow['requester_id'];
+        createActivityNotification(
+            $pdo,
+            $requesterId,
+            $meId,
+            $approve ? 'photo_approved' : 'photo_declined',
+            $approve ? 'Izin Foto & Nama Disetujui' : 'Permohonan Foto & Nama Belum Disetujui',
+            $approve
+                ? '{{ACTOR}} mengizinkan Anda melihat foto dan nama aslinya.'
+                : '{{ACTOR}} belum berkenan membuka foto dan nama aslinya saat ini.'
+        );
+
         respond(['id' => $requestId, 'status' => $newStatus]);
+    }
+
+    // ---- CATAT KUNJUNGAN BIODATA (NOTIFIKASI BIODATA DILIHAT) ----
+    if ($route === 'profile/view' && $method === 'POST') {
+        $body = readJsonBody();
+        $targetId = trim((string) ($body['target_user_id'] ?? ''));
+        if ($targetId === '' || $targetId === $meId) {
+            respond(['ok' => true]);
+        }
+        $me = fetchProfileById($pdo, $meId);
+        $target = fetchProfileById($pdo, $targetId);
+        if ($me && $target
+            && $me['role'] === 'user'
+            && $target['role'] === 'user'
+            && $me['gender'] !== $target['gender']
+            && !isBlockedBetween($pdo, $meId, $targetId)
+        ) {
+            createActivityNotification(
+                $pdo,
+                $targetId,
+                $meId,
+                'biodata_view',
+                'Biodata Anda Dilihat',
+                "{{ACTOR}} baru saja melihat biodata ta'aruf Anda.",
+                30
+            );
+        }
+        respond(['ok' => true]);
+    }
+
+    // ---- NOTIFIKASI AKTIVITAS PESERTA ----
+    if ($route === 'notifications' && $method === 'GET') {
+        $stmt = $pdo->prepare(
+            "SELECT n.id, n.event_type, n.actor_id, n.title, n.body, n.is_read, n.created_at,
+                    p.name AS raw_actor_name, p.gender AS actor_gender,
+                    EXISTS(
+                        SELECT 1 FROM photo_access_requests r
+                        WHERE r.requester_id = ? AND r.owner_id = n.actor_id AND r.status = 'approved'
+                    ) AS actor_granted_me
+             FROM activity_notifications n
+             LEFT JOIN profiles p ON p.id = n.actor_id
+             WHERE n.recipient_id = ?
+             ORDER BY n.created_at DESC
+             LIMIT 60"
+        );
+        $stmt->execute([$meId, $meId]);
+        $items = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $actorLabel = 'Peserta Sakinah';
+            if (!empty($row['raw_actor_name'])) {
+                $actorLabel = ((int) $row['actor_granted_me']) === 1
+                    ? (string) $row['raw_actor_name']
+                    : maskPersonName((string) $row['raw_actor_name']);
+            }
+            $title = str_replace('{{ACTOR}}', $actorLabel, (string) $row['title']);
+            $bodyText = str_replace('{{ACTOR}}', $actorLabel, (string) $row['body']);
+            $items[] = [
+                'id'           => (string) $row['id'],
+                'event_type'   => (string) $row['event_type'],
+                'actor_id'     => $row['actor_id'] !== null ? (string) $row['actor_id'] : null,
+                'actor_name'   => $actorLabel,
+                'actor_gender' => (string) ($row['actor_gender'] ?? ''),
+                'title'        => $title,
+                'body'         => $bodyText,
+                'is_read'      => ((int) $row['is_read']) === 1,
+                'created_at'   => toIsoUtc($row['created_at'] ?? null),
+            ];
+        }
+        respond($items);
+    }
+
+    if ($route === 'notifications/read' && $method === 'POST') {
+        $body = readJsonBody();
+        $notifId = trim((string) ($body['id'] ?? ''));
+        if ($notifId !== '') {
+            $pdo->prepare('UPDATE activity_notifications SET is_read = 1 WHERE id = ? AND recipient_id = ?')
+                ->execute([$notifId, $meId]);
+        } else {
+            $pdo->prepare('UPDATE activity_notifications SET is_read = 1 WHERE recipient_id = ? AND is_read = 0')
+                ->execute([$meId]);
+        }
+        respond(['ok' => true]);
     }
 
     // ---- BLOCKS: LIST ----
@@ -1935,7 +2178,7 @@ try {
         foreach ($stmt->fetchAll() as $row) {
             $result[] = [
                 'blocked_id' => (string) $row['blocked_id'],
-                'name'       => (string) $row['name'],
+                'name'       => maskPersonName((string) $row['name']),
                 'city'       => (string) ($row['city'] ?? ''),
                 'gender'     => (string) ($row['gender'] ?? ''),
                 'blocked_at' => toIsoUtc($row['blocked_at'] ?? null),

@@ -1,5 +1,6 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.ActivityNotificationItem
 import id.sakinah.taaruf.data.model.AdminDashboardData
 import id.sakinah.taaruf.data.model.AdminParticipantEmail
 import id.sakinah.taaruf.data.model.AdminPaymentItem
@@ -899,21 +900,28 @@ class SupabaseSakinahRepository(
 
         return profiles.map { p ->
             if (p.id == viewerId) return@map p
+            val status = statuses[p.id]
             val photo = photos[p.id].orEmpty()
             when {
-                photo.isNotBlank() -> p.copy(
+                status == "approved" || photo.isNotBlank() -> p.copy(
                     photoUrl = photo,
-                    hasPhotoUploaded = true,
+                    hasPhotoUploaded = p.hasPhotoUploaded || photo.isNotBlank(),
                     photoAccess = PhotoAccess.GRANTED
                 )
-                !p.hasPhotoUploaded -> p.copy(photoUrl = "", photoAccess = PhotoAccess.UNAVAILABLE)
-                else -> p.copy(
+                status == "pending" -> p.copy(
+                    name = Profile.formatSakinahInitialName(p.name),
                     photoUrl = "",
-                    photoAccess = when (statuses[p.id]) {
-                        "pending" -> PhotoAccess.PENDING
-                        "declined" -> PhotoAccess.DECLINED
-                        else -> PhotoAccess.NONE
-                    }
+                    photoAccess = PhotoAccess.PENDING
+                )
+                status == "declined" -> p.copy(
+                    name = Profile.formatSakinahInitialName(p.name),
+                    photoUrl = "",
+                    photoAccess = PhotoAccess.DECLINED
+                )
+                else -> p.copy(
+                    name = Profile.formatSakinahInitialName(p.name),
+                    photoUrl = "",
+                    photoAccess = PhotoAccess.NONE
                 )
             }
         }
@@ -922,12 +930,10 @@ class SupabaseSakinahRepository(
     override suspend fun fetchPhotoRequests(): PhotoRequestsData {
         val rows = client.postgrest.rpc("get_photo_requests").decodeList<SupabasePhotoRequestRow>()
         fun toItem(r: SupabasePhotoRequestRow): PhotoRequestItem {
-            val shownName = if (r.hideFullName && !r.isMutual) {
-                r.peerName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-                    .joinToString(" ") { "${it.first().uppercaseChar()}." }
-                    .ifBlank { "Peserta" }
-            } else {
+            val shownName = if (r.direction == "outgoing" && r.status == "approved") {
                 r.peerName
+            } else {
+                Profile.formatSakinahInitialName(r.peerName)
             }
             return PhotoRequestItem(
                 id = r.id,
@@ -962,6 +968,35 @@ class SupabaseSakinahRepository(
                 put("p_approve", approve)
             }
         )
+    }
+
+    override suspend fun recordBiodataView(targetUserId: String) {
+        runCatching {
+            client.postgrest.rpc(
+                function = "record_biodata_view",
+                parameters = buildJsonObject { put("p_target_user_id", targetUserId) }
+            )
+        }
+    }
+
+    override suspend fun fetchActivityNotifications(): List<ActivityNotificationItem> {
+        return runCatching {
+            client.postgrest.rpc("get_my_notifications")
+                .decodeList<ActivityNotificationItem>()
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun markNotificationsRead(notificationId: String?) {
+        runCatching {
+            client.postgrest.rpc(
+                function = "mark_notifications_read",
+                parameters = buildJsonObject {
+                    if (!notificationId.isNullOrBlank()) {
+                        put("p_notification_id", notificationId)
+                    }
+                }
+            )
+        }
     }
 
     override suspend fun recordWhatsAppShareStep(): ShareBonusResult {

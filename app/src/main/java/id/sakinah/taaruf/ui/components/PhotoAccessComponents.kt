@@ -3,6 +3,7 @@ package id.sakinah.taaruf.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +22,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -39,6 +47,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,16 +64,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import id.sakinah.taaruf.R
+import id.sakinah.taaruf.data.model.ActivityEventType
+import id.sakinah.taaruf.data.model.ActivityNotificationItem
 import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.PhotoAccess
 import id.sakinah.taaruf.data.model.PhotoRequestItem
 import id.sakinah.taaruf.data.model.PhotoRequestsData
 import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.ui.theme.SakinahGold
 import id.sakinah.taaruf.ui.theme.SakinahGoldBorder
 import id.sakinah.taaruf.ui.theme.SakinahGoldSoft
 import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
+import id.sakinah.taaruf.ui.theme.SakinahRoseDark
 import id.sakinah.taaruf.ui.theme.SakinahRoseSoft
 import id.sakinah.taaruf.ui.theme.SakinahSurface
 import id.sakinah.taaruf.ui.theme.SakinahTeal
@@ -72,8 +88,8 @@ import id.sakinah.taaruf.ui.theme.SakinahTextPrimary
 import id.sakinah.taaruf.ui.theme.SakinahTextSecondary
 
 /**
- * Aksi izin melihat foto yang dibagikan ke seluruh layar melalui CompositionLocal,
- * sehingga tombol "Minta Izin Lihat Foto" dapat diletakkan di dekat foto mana pun.
+ * Aksi izin melihat foto & nama asli yang dibagikan ke seluruh layar melalui CompositionLocal,
+ * sehingga tombol "Minta Izin Lihat Foto & Nama" dapat diletakkan di dekat foto mana pun.
  */
 data class PhotoAccessActions(
     val onRequest: (Profile) -> Unit = {},
@@ -118,15 +134,15 @@ fun PhotoSilhouette(
 }
 
 /**
- * Kontrol izin foto yang diletakkan di dekat foto calon pasangan:
- * tombol meminta izin, status menunggu, atau keterangan belum ada foto.
+ * Kontrol izin foto & nama asli yang diletakkan di dekat foto calon pasangan:
+ * tombol meminta izin, status menunggu, atau keterangan bila sudah diizinkan namun belum unggah foto.
  */
 @Composable
 fun PhotoAccessControl(
     profile: Profile,
     modifier: Modifier = Modifier
 ) {
-    if (profile.hasPhoto) return
+    if (profile.isIdentityRevealed && profile.hasPhoto) return
     val actions = LocalPhotoAccessActions.current
     val busy = profile.id in actions.busyIds
 
@@ -150,7 +166,7 @@ fun PhotoAccessControl(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Menunggu persetujuan foto",
+                        text = "Menunggu izin foto & nama asli",
                         style = MaterialTheme.typography.labelMedium,
                         color = SakinahTextPrimary,
                         fontWeight = FontWeight.SemiBold
@@ -186,7 +202,11 @@ fun PhotoAccessControl(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (profile.photoAccess == PhotoAccess.DECLINED) "Ajukan Izin Lagi" else "Minta Izin Lihat Foto",
+                        text = if (profile.photoAccess == PhotoAccess.DECLINED) {
+                            "Ajukan Izin Lagi"
+                        } else {
+                            "Minta Izin Lihat Foto & Nama"
+                        },
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -194,7 +214,7 @@ fun PhotoAccessControl(
                     text = if (profile.photoAccess == PhotoAccess.DECLINED) {
                         "Permohonan sebelumnya belum disetujui. Boleh diajukan kembali dengan sopan."
                     } else {
-                        "Foto baru terlihat setelah beliau mengizinkan."
+                        "Foto & nama asli baru terlihat setelah beliau mengizinkan."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = SakinahTextMuted
@@ -215,7 +235,7 @@ fun PhotoAccessControl(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "Belum mengunggah foto",
+                    text = "Nama asli diizinkan • belum mengunggah foto",
                     style = MaterialTheme.typography.labelSmall,
                     color = SakinahTextMuted
                 )
@@ -224,16 +244,29 @@ fun PhotoAccessControl(
     }
 }
 
-/** Laci notifikasi: permohonan izin foto masuk (untuk disetujui/ditolak) dan permohonan saya. */
+/**
+ * Pusat Notifikasi Peserta:
+ * 1) Aktivitas (biodata dilihat, disukai, cocok, pesan baru, nadzor, izin foto & nama)
+ * 2) Permohonan Izin Lihat Foto & Nama Asli (masuk untuk disetujui/ditolak & keluar).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoRequestsBottomSheet(
     data: PhotoRequestsData,
+    notifications: List<ActivityNotificationItem>,
     busyIds: Set<String>,
     onRespond: (PhotoRequestItem, Boolean) -> Unit,
+    onMarkNotificationRead: (String) -> Unit,
+    onMarkAllRead: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val unreadCount = notifications.count { !it.isRead }
+    val pendingPhotoCount = data.pendingIncoming.size
+    var selectedTab by remember {
+        mutableIntStateOf(if (pendingPhotoCount > 0 && unreadCount == 0) 1 else 0)
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -248,81 +281,253 @@ fun PhotoRequestsBottomSheet(
         ) {
             item {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = SakinahRose,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Notifikasi Izin Foto",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = SakinahTextPrimary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = SakinahRose,
+                            modifier = Modifier.size(24.dp)
                         )
-                        Text(
-                            text = "Anda berhak menentukan siapa yang boleh melihat foto Anda.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SakinahTextSecondary
-                        )
+                        Column {
+                            Text(
+                                text = "Pusat Notifikasi",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = SakinahTextPrimary
+                            )
+                            Text(
+                                text = "Aktivitas peserta & izin melihat foto & nama asli",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SakinahTextSecondary
+                            )
+                        }
+                    }
+                    if (selectedTab == 0 && unreadCount > 0) {
+                        TextButton(onClick = onMarkAllRead) {
+                            Icon(
+                                imageVector = Icons.Rounded.DoneAll,
+                                contentDescription = null,
+                                tint = SakinahTeal,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Baca Semua", color = SakinahTeal, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
 
             item {
-                Text(
-                    text = "Permohonan Masuk (${data.incoming.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = SakinahRose
-                )
-            }
-            if (data.incoming.isEmpty()) {
-                item {
-                    Text(
-                        text = "Belum ada yang memohon izin melihat foto Anda.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SakinahTextMuted
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        label = {
+                            Text(
+                                if (unreadCount > 0) "Aktivitas ($unreadCount baru)" else "Aktivitas (${notifications.size})",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SakinahRoseSoft,
+                            selectedLabelColor = SakinahRoseDark
+                        )
                     )
-                }
-            } else {
-                items(data.incoming, key = { "in-${it.id}" }) { item ->
-                    IncomingPhotoRequestCard(
-                        item = item,
-                        busy = item.id in busyIds,
-                        onRespond = onRespond
+                    FilterChip(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        label = {
+                            Text(
+                                if (pendingPhotoCount > 0) "Izin Foto & Nama ($pendingPhotoCount)" else "Izin Foto & Nama",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SakinahTealSoft,
+                            selectedLabelColor = SakinahTealDark
+                        )
                     )
                 }
             }
 
-            item {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Permohonan Saya (${data.outgoing.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = SakinahTealDark
-                )
-            }
-            if (data.outgoing.isEmpty()) {
-                item {
-                    Text(
-                        text = "Anda belum memohon izin melihat foto siapa pun.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SakinahTextMuted
-                    )
+            if (selectedTab == 0) {
+                if (notifications.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = SakinahRoseSoft.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, SakinahRoseBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Belum ada notifikasi aktivitas. Anda akan langsung diberi tahu setiap kali ada peserta lain melihat biodata, menyukai profil, mengirim pesan, atau meminta izin foto & nama asli.",
+                                modifier = Modifier.padding(14.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SakinahTextSecondary
+                            )
+                        }
+                    }
+                } else {
+                    items(notifications, key = { "act-${it.id}" }) { item ->
+                        ActivityNotificationCard(
+                            item = item,
+                            onClick = {
+                                if (!item.isRead) onMarkNotificationRead(item.id)
+                                if (item.eventType == ActivityEventType.PHOTO_REQUEST) {
+                                    selectedTab = 1
+                                }
+                            }
+                        )
+                    }
                 }
             } else {
-                items(data.outgoing, key = { "out-${it.id}" }) { item ->
-                    OutgoingPhotoRequestRow(item)
+                item {
+                    Text(
+                        text = "Permohonan Masuk (${data.incoming.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SakinahRose
+                    )
+                }
+                if (data.incoming.isEmpty()) {
+                    item {
+                        Text(
+                            text = "Belum ada yang memohon izin melihat foto & nama asli Anda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SakinahTextMuted
+                        )
+                    }
+                } else {
+                    items(data.incoming, key = { "in-${it.id}" }) { item ->
+                        IncomingPhotoRequestCard(
+                            item = item,
+                            busy = item.id in busyIds,
+                            onRespond = onRespond
+                        )
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Permohonan Saya (${data.outgoing.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SakinahTealDark
+                    )
+                }
+                if (data.outgoing.isEmpty()) {
+                    item {
+                        Text(
+                            text = "Anda belum memohon izin melihat foto & nama asli siapa pun.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SakinahTextMuted
+                        )
+                    }
+                } else {
+                    items(data.outgoing, key = { "out-${it.id}" }) { item ->
+                        OutgoingPhotoRequestRow(item)
+                    }
                 }
             }
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ActivityNotificationCard(
+    item: ActivityNotificationItem,
+    onClick: () -> Unit
+) {
+    val (icon, iconTint, iconBg) = when (item.eventType) {
+        ActivityEventType.BIODATA_VIEW -> Triple(Icons.Rounded.Visibility, SakinahTealDark, SakinahTealSoft)
+        ActivityEventType.LIKE, ActivityEventType.MUTUAL_MATCH -> Triple(Icons.Rounded.Favorite, SakinahRose, SakinahRoseSoft)
+        ActivityEventType.CHAT_MESSAGE -> Triple(Icons.AutoMirrored.Rounded.Chat, SakinahTeal, SakinahTealSoft)
+        ActivityEventType.NADZOR_UPDATE -> Triple(Icons.Rounded.CalendarMonth, SakinahGold, SakinahGoldSoft)
+        else -> Triple(Icons.Rounded.LockOpen, SakinahRoseDark, SakinahRoseSoft)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (!item.isRead) SakinahRoseSoft.copy(alpha = 0.65f) else SakinahSurface,
+        border = BorderStroke(1.dp, if (!item.isRead) SakinahRose.copy(alpha = 0.45f) else SakinahRoseBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = item.title.ifBlank { "Aktivitas Ta'aruf" },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (!item.isRead) FontWeight.Bold else FontWeight.SemiBold,
+                        color = SakinahTextPrimary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!item.isRead) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(SakinahRose)
+                        )
+                    }
+                }
+                Text(
+                    text = item.body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SakinahTextSecondary
+                )
+                if (item.createdAt.isNotBlank()) {
+                    Text(
+                        text = ActivityStatusFormatter.formatDateTime(item.createdAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SakinahTextMuted
+                    )
+                }
+            }
         }
     }
 }
@@ -384,9 +589,9 @@ private fun IncomingPhotoRequestCard(
                     )
                     Text(
                         text = when (item.status) {
-                            "approved" -> "Telah Anda izinkan melihat foto"
+                            "approved" -> "Telah Anda izinkan melihat foto & nama asli"
                             "declined" -> "Permohonan Anda tolak"
-                            else -> "Memohon izin melihat foto Anda"
+                            else -> "Memohon izin melihat foto & nama asli Anda"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (item.status == "approved") SakinahTealDark else SakinahTextSecondary
@@ -410,14 +615,14 @@ private fun IncomingPhotoRequestCard(
                                 modifier = Modifier.size(16.dp)
                             )
                         } else {
-                            Text("Izinkan")
+                            Text("Izinkan Foto & Nama")
                         }
                     }
                     OutlinedButton(
                         onClick = { onRespond(item, false) },
                         enabled = !busy,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.65f)
                     ) {
                         Text("Tolak")
                     }
@@ -466,9 +671,9 @@ private fun OutgoingPhotoRequestRow(item: PhotoRequestItem) {
                 )
                 Text(
                     text = when (item.status) {
-                        "approved" -> "Diizinkan — foto kini dapat Anda lihat"
+                        "approved" -> "Diizinkan — foto & nama asli kini dapat dilihat"
                         "declined" -> "Belum disetujui"
-                        else -> "Menunggu persetujuan"
+                        else -> "Menunggu persetujuan foto & nama asli"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = SakinahTextSecondary

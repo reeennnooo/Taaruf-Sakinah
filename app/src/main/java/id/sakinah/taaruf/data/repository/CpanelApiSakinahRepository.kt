@@ -1,5 +1,6 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.ActivityNotificationItem
 import id.sakinah.taaruf.data.model.AdminDashboardData
 import id.sakinah.taaruf.data.model.AdminPaymentItem
 import id.sakinah.taaruf.data.model.AdminReportItem
@@ -474,6 +475,25 @@ class CpanelApiSakinahRepository(
             put("approve", approve)
         }.toString()
         apiClient.postJson("photo-requests/respond", body, requireAuth = true)
+    }
+
+    override suspend fun recordBiodataView(targetUserId: String) {
+        val body = buildJsonObject { put("target_user_id", targetUserId) }.toString()
+        runCatching { apiClient.postJson("profile/view", body, requireAuth = true) }
+    }
+
+    override suspend fun fetchActivityNotifications(): List<ActivityNotificationItem> {
+        val raw = apiClient.getJson("notifications", requireAuth = true)
+        return json.decodeFromString<List<ActivityNotificationItem>>(raw)
+    }
+
+    override suspend fun markNotificationsRead(notificationId: String?) {
+        val body = buildJsonObject {
+            if (!notificationId.isNullOrBlank()) {
+                put("id", notificationId)
+            }
+        }.toString()
+        apiClient.postJson("notifications/read", body, requireAuth = true)
     }
 
     override suspend fun recordWhatsAppShareStep(): ShareBonusResult {

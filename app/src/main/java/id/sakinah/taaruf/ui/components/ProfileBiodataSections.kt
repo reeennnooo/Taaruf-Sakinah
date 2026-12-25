@@ -410,9 +410,9 @@ fun FullBiodataBottomSheet(
                         profile = profile,
                         modifier = Modifier.padding(top = 4.dp)
                     )
-                    if (profile.hideFullNameUntilMatch && !isMutualMatch) {
+                    if (!profile.isIdentityRevealed) {
                         Text(
-                            text = "Nama lengkap tampil setelah saling cocok",
+                            text = "Nama asli tampil setelah diizinkan melihat foto & nama",
                             style = MaterialTheme.typography.labelSmall,
                             color = SakinahRoseDark
                         )

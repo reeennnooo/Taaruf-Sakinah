@@ -1,5 +1,7 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.ActivityEventType
+import id.sakinah.taaruf.data.model.ActivityNotificationItem
 import id.sakinah.taaruf.data.model.AdminDashboardData
 import id.sakinah.taaruf.data.model.AdminPaymentItem
 import id.sakinah.taaruf.data.model.AdminReportItem
@@ -857,19 +859,90 @@ class DemoSakinahRepository : SakinahRepository {
      * Tampilan profil untuk pengguna aktif: kontak wali selalu disembunyikan dan foto asli
      * hanya terlihat jika milik sendiri, Super Admin, atau pemilik foto sudah menyetujui.
      */
+    private data class DemoActivityNotification(
+        val id: String,
+        val recipientId: String,
+        val actorId: String?,
+        val eventType: String,
+        val titleTemplate: String,
+        val bodyTemplate: String,
+        var isRead: Boolean,
+        val createdAt: String,
+        val createdAtEpochMs: Long
+    )
+
+    private val activityNotifications = mutableListOf<DemoActivityNotification>()
+
+    private fun pushActivityNotification(
+        recipientId: String,
+        actorId: String?,
+        eventType: String,
+        titleTemplate: String,
+        bodyTemplate: String,
+        dedupeMinutes: Int = 0
+    ) {
+        if (recipientId.isBlank() || (actorId != null && recipientId == actorId)) return
+        val nowMs = System.currentTimeMillis()
+        if (dedupeMinutes > 0 && actorId != null) {
+            val cutoff = nowMs - dedupeMinutes * 60_000L
+            if (activityNotifications.any {
+                    it.recipientId == recipientId &&
+                        it.actorId == actorId &&
+                        it.eventType == eventType &&
+                        it.createdAtEpochMs >= cutoff
+                }
+            ) return
+        }
+        activityNotifications.add(
+            0,
+            DemoActivityNotification(
+                id = "notif-${UUID.randomUUID()}",
+                recipientId = recipientId,
+                actorId = actorId,
+                eventType = eventType,
+                titleTemplate = titleTemplate,
+                bodyTemplate = bodyTemplate,
+                isRead = false,
+                createdAt = nowIso(),
+                createdAtEpochMs = nowMs
+            )
+        )
+    }
+
+    private fun resolveDemoActorName(actorId: String?, viewerId: String): String {
+        val actor = actorId?.let { profiles[it] } ?: return "Peserta Sakinah"
+        val granted = photoRequests.any {
+            it.requesterId == viewerId && it.ownerId == actor.id && it.status == "approved"
+        }
+        return if (granted) actor.name else Profile.formatSakinahInitialName(actor.name)
+    }
+
     private fun Profile.publicView(): Profile {
         val stripped = copy(waliName = "", waliWhatsapp = "")
         val viewerId = currentUserId ?: return stripped
         if (viewerId == id || profiles[viewerId]?.isSuperAdmin == true) return stripped
-        if (photoUrl.isBlank()) {
-            return stripped.copy(hasPhotoUploaded = false, photoAccess = PhotoAccess.UNAVAILABLE)
-        }
+        val hasUploaded = photoUrl.isNotBlank()
         val status = photoRequests.firstOrNull { it.requesterId == viewerId && it.ownerId == id }?.status
         return when (status) {
-            "approved" -> stripped.copy(hasPhotoUploaded = true, photoAccess = PhotoAccess.GRANTED)
-            "pending" -> stripped.copy(photoUrl = "", hasPhotoUploaded = true, photoAccess = PhotoAccess.PENDING)
-            "declined" -> stripped.copy(photoUrl = "", hasPhotoUploaded = true, photoAccess = PhotoAccess.DECLINED)
-            else -> stripped.copy(photoUrl = "", hasPhotoUploaded = true, photoAccess = PhotoAccess.NONE)
+            "approved" -> stripped.copy(hasPhotoUploaded = hasUploaded, photoAccess = PhotoAccess.GRANTED)
+            "pending" -> stripped.copy(
+                name = Profile.formatSakinahInitialName(name),
+                photoUrl = "",
+                hasPhotoUploaded = hasUploaded,
+                photoAccess = PhotoAccess.PENDING
+            )
+            "declined" -> stripped.copy(
+                name = Profile.formatSakinahInitialName(name),
+                photoUrl = "",
+                hasPhotoUploaded = hasUploaded,
+                photoAccess = PhotoAccess.DECLINED
+            )
+            else -> stripped.copy(
+                name = Profile.formatSakinahInitialName(name),
+                photoUrl = "",
+                hasPhotoUploaded = hasUploaded,
+                photoAccess = PhotoAccess.NONE
+            )
         }
     }
 
@@ -1084,6 +1157,25 @@ class DemoSakinahRepository : SakinahRepository {
         }
 
         val mutual = isMutualMatch(me.id, targetProfile.id)
+        if (!alreadyLiked) {
+            if (mutual) {
+                pushActivityNotification(
+                    recipientId = targetProfile.id,
+                    actorId = me.id,
+                    eventType = ActivityEventType.MUTUAL_MATCH,
+                    titleTemplate = "Saling Cocok Ta'aruf!",
+                    bodyTemplate = "Alhamdulillah, Anda dan {{ACTOR}} kini saling cocok! Ruang obrolan & Nadzor telah terbuka."
+                )
+            } else {
+                pushActivityNotification(
+                    recipientId = targetProfile.id,
+                    actorId = me.id,
+                    eventType = ActivityEventType.LIKE,
+                    titleTemplate = "Ada yang Menyukai Profil Anda",
+                    bodyTemplate = "{{ACTOR}} menyukai profil ta'aruf Anda. Buka Sakinah untuk melihat biodatanya."
+                )
+            }
+        }
         return LikeActionResult(isMutualMatch = mutual, targetProfile = targetProfile.publicView())
     }
 
@@ -1300,6 +1392,14 @@ class DemoSakinahRepository : SakinahRepository {
         )
         messages.add(record)
         messageStream.tryEmit(record)
+        val snippet = if (trimmed.length > 90) trimmed.take(87) + "..." else trimmed
+        pushActivityNotification(
+            recipientId = partnerId,
+            actorId = me.id,
+            eventType = ActivityEventType.CHAT_MESSAGE,
+            titleTemplate = "Pesan Baru dari {{ACTOR}}",
+            bodyTemplate = snippet
+        )
         return record
     }
 
@@ -1322,7 +1422,7 @@ class DemoSakinahRepository : SakinahRepository {
             val p = profiles[blockedId] ?: return@mapNotNull null
             BlockedUserSummary(
                 blockedId = blockedId,
-                name = p.name,
+                name = resolveDemoActorName(blockedId, me.id),
                 city = p.city,
                 gender = p.gender,
                 blockedAt = blockedAt
@@ -1570,6 +1670,18 @@ class DemoSakinahRepository : SakinahRepository {
             updatedAt = nowIso()
         )
         nadzorRequests[key] = merged
+        val nadzorBody = if (merged.hasSchedule) {
+            "{{ACTOR}} mengajukan jadwal Nadzor (${merged.formattedSchedule()}) dan meminta kontak Wali."
+        } else {
+            "{{ACTOR}} menekan Hubungi Wali untuk melanjutkan proses ta'aruf."
+        }
+        pushActivityNotification(
+            recipientId = partnerId,
+            actorId = me.id,
+            eventType = ActivityEventType.NADZOR_UPDATE,
+            titleTemplate = if (merged.hasSchedule) "Jadwal Nadzor Diajukan" else "Permintaan Kontak Wali",
+            bodyTemplate = nadzorBody
+        )
         return merged
     }
 
@@ -1581,7 +1693,7 @@ class DemoSakinahRepository : SakinahRepository {
             return PhotoRequestItem(
                 id = r.id,
                 peerId = peerId,
-                peerName = peer.displayName(isMutualMatch(me.id, peerId)),
+                peerName = resolveDemoActorName(peerId, me.id),
                 peerGender = peer.gender,
                 peerAge = peer.age,
                 peerCity = peer.city,
@@ -1607,13 +1719,10 @@ class DemoSakinahRepository : SakinahRepository {
         val owner = profiles[ownerId]
             ?: throw IllegalArgumentException("Calon pasangan tidak ditemukan.")
         if (owner.id == me.id || owner.genderEnum == me.genderEnum || owner.isSuperAdmin) {
-            throw IllegalStateException("Permintaan foto hanya dapat diajukan kepada calon lawan jenis.")
+            throw IllegalStateException("Permintaan izin hanya dapat diajukan kepada calon lawan jenis.")
         }
         if (isBlockedBetween(me.id, ownerId)) {
             throw IllegalStateException("Permintaan tidak dapat diproses.")
-        }
-        if (owner.photoUrl.isBlank()) {
-            throw IllegalStateException("Calon pasangan belum mengunggah foto.")
         }
         val existing = photoRequests.firstOrNull { it.requesterId == me.id && it.ownerId == ownerId }
         if (existing == null) {
@@ -1628,9 +1737,23 @@ class DemoSakinahRepository : SakinahRepository {
                     updatedAt = now
                 )
             )
+            pushActivityNotification(
+                recipientId = ownerId,
+                actorId = me.id,
+                eventType = ActivityEventType.PHOTO_REQUEST,
+                titleTemplate = "Permohonan Izin Foto & Nama",
+                bodyTemplate = "{{ACTOR}} memohon izin untuk melihat foto dan nama asli Anda."
+            )
         } else if (existing.status == "declined") {
             existing.status = "pending"
             existing.updatedAt = nowIso()
+            pushActivityNotification(
+                recipientId = ownerId,
+                actorId = me.id,
+                eventType = ActivityEventType.PHOTO_REQUEST,
+                titleTemplate = "Permohonan Izin Foto & Nama",
+                bodyTemplate = "{{ACTOR}} kembali memohon izin untuk melihat foto dan nama asli Anda."
+            )
         }
     }
 
@@ -1638,8 +1761,65 @@ class DemoSakinahRepository : SakinahRepository {
         delay(150)
         val me = requireActiveProfile()
         val req = photoRequests.firstOrNull { it.id == requestId && it.ownerId == me.id }
-            ?: throw IllegalArgumentException("Permintaan foto tidak ditemukan.")
+            ?: throw IllegalArgumentException("Permintaan izin tidak ditemukan.")
         req.status = if (approve) "approved" else "declined"
         req.updatedAt = nowIso()
+        pushActivityNotification(
+            recipientId = req.requesterId,
+            actorId = me.id,
+            eventType = if (approve) ActivityEventType.PHOTO_APPROVED else ActivityEventType.PHOTO_DECLINED,
+            titleTemplate = if (approve) "Izin Foto & Nama Disetujui" else "Permohonan Foto & Nama Belum Disetujui",
+            bodyTemplate = if (approve) {
+                "{{ACTOR}} mengizinkan Anda melihat foto dan nama aslinya."
+            } else {
+                "{{ACTOR}} belum berkenan membuka foto dan nama aslinya saat ini."
+            }
+        )
+    }
+
+    override suspend fun recordBiodataView(targetUserId: String) {
+        val me = currentUserId?.let { profiles[it] } ?: return
+        val target = profiles[targetUserId] ?: return
+        if (me.id == target.id || me.isSuperAdmin || target.isSuperAdmin || me.genderEnum == target.genderEnum) return
+        if (isBlockedBetween(me.id, target.id)) return
+        pushActivityNotification(
+            recipientId = target.id,
+            actorId = me.id,
+            eventType = ActivityEventType.BIODATA_VIEW,
+            titleTemplate = "Biodata Anda Dilihat",
+            bodyTemplate = "{{ACTOR}} baru saja melihat biodata ta'aruf Anda.",
+            dedupeMinutes = 30
+        )
+    }
+
+    override suspend fun fetchActivityNotifications(): List<ActivityNotificationItem> {
+        val me = requireActiveProfile()
+        return activityNotifications
+            .filter { it.recipientId == me.id }
+            .take(60)
+            .map { n ->
+                val actorLabel = resolveDemoActorName(n.actorId, me.id)
+                val actorGender = n.actorId?.let { profiles[it]?.gender }.orEmpty()
+                ActivityNotificationItem(
+                    id = n.id,
+                    eventType = n.eventType,
+                    actorId = n.actorId,
+                    actorName = actorLabel,
+                    actorGender = actorGender,
+                    title = n.titleTemplate.replace("{{ACTOR}}", actorLabel),
+                    body = n.bodyTemplate.replace("{{ACTOR}}", actorLabel),
+                    isRead = n.isRead,
+                    createdAt = n.createdAt
+                )
+            }
+    }
+
+    override suspend fun markNotificationsRead(notificationId: String?) {
+        val me = requireActiveProfile()
+        activityNotifications.forEach { n ->
+            if (n.recipientId == me.id && (notificationId.isNullOrBlank() || n.id == notificationId)) {
+                n.isRead = true
+            }
+        }
     }
 }

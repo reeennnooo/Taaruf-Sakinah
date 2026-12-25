@@ -14,6 +14,8 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import id.sakinah.taaruf.data.update.AppUpdateNotificationHelper
+import id.sakinah.taaruf.data.update.ActivityNotificationHelper
+import id.sakinah.taaruf.data.update.ActivityNotificationJobService
 import id.sakinah.taaruf.data.update.PhotoAccessNotificationHelper
 import id.sakinah.taaruf.ui.components.LocalPhotoAccessActions
 import id.sakinah.taaruf.ui.components.PhotoAccessActions
@@ -41,7 +43,9 @@ class MainActivity : ComponentActivity() {
 
         val app = application as SakinahApp
 
-        // Notifikasi sistem untuk permohonan / jawaban izin melihat foto
+        ActivityNotificationJobService.schedule(applicationContext)
+
+        // Notifikasi sistem untuk permohonan / jawaban izin melihat foto & nama
         lifecycleScope.launch {
             viewModel.photoEvents.collect { event ->
                 PhotoAccessNotificationHelper.show(
@@ -50,6 +54,13 @@ class MainActivity : ComponentActivity() {
                     title = event.title,
                     text = event.text
                 )
+            }
+        }
+
+        // Notifikasi sistem HP untuk seluruh aktivitas peserta (biodata dilihat, disukai, cocok, pesan baru, nadzor, izin foto/nama)
+        lifecycleScope.launch {
+            viewModel.activityNotificationEvents.collect { items ->
+                ActivityNotificationHelper.notifyIfNew(applicationContext, items)
             }
         }
 
@@ -78,7 +89,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleUpdateIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(PhotoAccessNotificationHelper.EXTRA_OPEN_PHOTO_REQUESTS, false) == true) {
+        if (intent?.getBooleanExtra(PhotoAccessNotificationHelper.EXTRA_OPEN_PHOTO_REQUESTS, false) == true ||
+            intent?.getBooleanExtra(ActivityNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) == true
+        ) {
             viewModel.openPhotoRequestsSheet()
         }
         if (intent?.getBooleanExtra(AppUpdateNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {

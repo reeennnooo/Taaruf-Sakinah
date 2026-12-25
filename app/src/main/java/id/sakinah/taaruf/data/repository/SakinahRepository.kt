@@ -1,5 +1,6 @@
 package id.sakinah.taaruf.data.repository
 
+import id.sakinah.taaruf.data.model.ActivityNotificationItem
 import id.sakinah.taaruf.data.model.AdminDashboardData
 import id.sakinah.taaruf.data.model.BlockedUserSummary
 import id.sakinah.taaruf.data.model.ChatInboxData
@@ -67,6 +68,15 @@ interface SakinahRepository {
 
     /** Pemilik foto menyetujui atau menolak permintaan melihat foto. */
     suspend fun respondPhotoRequest(requestId: String, approve: Boolean)
+
+    /** Mencatat bahwa pengguna sedang melihat biodata [targetUserId] agar pemiliknya mendapat notifikasi. */
+    suspend fun recordBiodataView(targetUserId: String)
+
+    /** Daftar notifikasi aktivitas terbaru untuk pengguna aktif (biodata dilihat, disukai, chat, izin foto/nama, nadzor). */
+    suspend fun fetchActivityNotifications(): List<ActivityNotificationItem>
+
+    /** Menandai satu notifikasi atau seluruh notifikasi sebagai sudah dibaca. */
+    suspend fun markNotificationsRead(notificationId: String? = null)
 
     // Moderasi (Blokir & Lapor)
     suspend fun blockUser(targetUserId: String)

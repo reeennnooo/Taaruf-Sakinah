@@ -86,7 +86,7 @@ Seluruh data aplikasi Sakinah tersimpan di database **MariaDB cPanel** melalui P
    ```
 4. Masuk kembali dengan akun tersebut di aplikasi Sakinah — aplikasi akan otomatis menampilkan **Panel Super Admin** berisi seluruh data peserta ta'aruf, biodata 4 bagian lengkap, foto & WA Wali, kontrol buka blokir obrolan, laporan moderasi, dan riwayat pembayaran.
 
-> Untuk **Supabase**, jalankan juga [`supabase/sakinah-photo-access-migration.sql`](supabase/sakinah-photo-access-migration.sql) dan [`supabase/sakinah-like-quotas-wa-share-migration.sql`](supabase/sakinah-like-quotas-wa-share-migration.sql) agar privasi foto, kuota suka per paket, dan bonus share WhatsApp aktif.
+> Untuk **Supabase**, jalankan juga [`supabase/sakinah-photo-access-migration.sql`](supabase/sakinah-photo-access-migration.sql) dan [`supabase/sakinah-like-quotas-wa-share-migration.sql`](supabase/sakinah-like-quotas-wa-share-migration.sql) dan [`supabase/sakinah-activity-notifications-migration.sql`](supabase/sakinah-activity-notifications-migration.sql) agar privasi foto/nama inisial Sakinah, kuota suka, bonus share WhatsApp, dan notifikasi aktivitas HP aktif.
 
 ### Override URL di Proyek Android (`local.properties`)
 Secara bawaan `app/build.gradle.kts` otomatis mengarah ke `https://tokobukusahabatnabi.web-id.id/sakinah-api`. Jika ingin mengganti URL backend atau mencoba Mode Demo Lokal, salin [`local.properties.example`](local.properties.example) menjadi `local.properties`:

@@ -8,6 +8,8 @@ import id.sakinah.taaruf.data.repository.DemoSakinahRepository
 import id.sakinah.taaruf.data.repository.SakinahRepository
 import id.sakinah.taaruf.data.repository.SupabaseSakinahRepository
 import id.sakinah.taaruf.data.update.AppUpdateManager
+import id.sakinah.taaruf.data.update.ActivityNotificationHelper
+import id.sakinah.taaruf.data.update.ActivityNotificationJobService
 import id.sakinah.taaruf.data.update.AppUpdateNotificationHelper
 
 class SakinahApp : Application() {
@@ -27,5 +29,7 @@ class SakinahApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppUpdateNotificationHelper.ensureChannel(this)
+        ActivityNotificationHelper.ensureChannel(this)
+        ActivityNotificationJobService.schedule(this)
     }
 }

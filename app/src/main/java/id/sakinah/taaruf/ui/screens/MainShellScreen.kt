@@ -450,8 +450,8 @@ fun SakinahRootScreen(
                         IconButton(onClick = viewModel::openPhotoRequestsSheet) {
                             BadgedBox(
                                 badge = {
-                                    if (state.pendingPhotoRequestCount > 0) {
-                                        Badge { Text("${state.pendingPhotoRequestCount}") }
+                                    if (state.totalNotificationBadgeCount > 0) {
+                                        Badge { Text("${state.totalNotificationBadgeCount}") }
                                     }
                                 }
                             ) {
@@ -586,7 +586,8 @@ fun SakinahRootScreen(
                             onLike = viewModel::likeProfile,
                             onReport = viewModel::requestReportUser,
                             onBlock = viewModel::requestBlockUser,
-                            onOpenUpgrade = { viewModel.openUpgradeSheet() }
+                            onOpenUpgrade = { viewModel.openUpgradeSheet() },
+                            onBiodataViewed = viewModel::recordBiodataView
                         )
                         1 -> MatchesScreen(
                             state = state,
@@ -764,8 +765,11 @@ fun SakinahRootScreen(
     if (state.showPhotoRequestsSheet) {
         PhotoRequestsBottomSheet(
             data = state.photoRequests,
+            notifications = state.activityNotifications,
             busyIds = state.photoActionIds,
             onRespond = viewModel::respondPhotoRequest,
+            onMarkNotificationRead = viewModel::markNotificationRead,
+            onMarkAllRead = viewModel::markAllNotificationsRead,
             onDismiss = viewModel::closePhotoRequestsSheet
         )
     }
