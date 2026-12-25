@@ -14,13 +14,20 @@ val localProps = Properties().apply {
     }
 }
 
-fun readConfigProperty(name: String, defaultValue: String = ""): String {
-    val raw = when {
+fun readRawConfigProperty(name: String, defaultValue: String = ""): String {
+    val gradleProp = providers.gradleProperty(name).orNull?.trim()
+    return when {
+        !gradleProp.isNullOrEmpty() -> gradleProp
         localProps.containsKey(name) -> localProps.getProperty(name)?.trim() ?: ""
         System.getenv(name) != null -> System.getenv(name)?.trim() ?: ""
         else -> defaultValue
     }
-    return raw.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+fun readConfigProperty(name: String, defaultValue: String = ""): String {
+    return readRawConfigProperty(name, defaultValue)
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
 }
 
 val resolvedVersionCode: Int = (
@@ -35,10 +42,10 @@ val resolvedVersionName: String = (
         ?: "1.2.0"
     ).trim().ifEmpty { "1.2.0" }
 
-val customKeystorePath = readConfigProperty("SIGNING_KEYSTORE_PATH")
-val customStorePassword = readConfigProperty("SIGNING_STORE_PASSWORD")
-val customKeyAlias = readConfigProperty("SIGNING_KEY_ALIAS")
-val customKeyPassword = readConfigProperty("SIGNING_KEY_PASSWORD")
+val customKeystorePath = readRawConfigProperty("SIGNING_KEYSTORE_PATH")
+val customStorePassword = readRawConfigProperty("SIGNING_STORE_PASSWORD")
+val customKeyAlias = readRawConfigProperty("SIGNING_KEY_ALIAS")
+val customKeyPassword = readRawConfigProperty("SIGNING_KEY_PASSWORD")
 
 android {
     namespace = "id.sakinah.taaruf"

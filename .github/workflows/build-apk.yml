@@ -92,7 +92,12 @@ jobs:
           PLAYSTORE_KEY_PASSWORD: ${{ secrets.PLAYSTORE_KEY_PASSWORD }}
         run: |
           if [ -n "${PLAYSTORE_KEYSTORE_BASE64}" ]; then
-            echo "${PLAYSTORE_KEYSTORE_BASE64}" | base64 -d > app/signing/playstore-upload.keystore
+            printf '%s' "${PLAYSTORE_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > app/signing/playstore-upload.keystore
+            keytool -list \
+              -keystore app/signing/playstore-upload.keystore \
+              -storepass "${PLAYSTORE_STORE_PASSWORD}" \
+              -alias "${PLAYSTORE_KEY_ALIAS}" >/dev/null
+            echo "Using secret Play Store upload keystore (alias: ${PLAYSTORE_KEY_ALIAS})"
             ./gradlew bundlePlaystoreRelease \
               -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
               -PAPP_VERSION_NAME="${APP_VERSION_NAME}" \
@@ -100,11 +105,14 @@ jobs:
               -PSIGNING_STORE_PASSWORD="${PLAYSTORE_STORE_PASSWORD}" \
               -PSIGNING_KEY_ALIAS="${PLAYSTORE_KEY_ALIAS}" \
               -PSIGNING_KEY_PASSWORD="${PLAYSTORE_KEY_PASSWORD}"
+            rm -f app/signing/playstore-upload.keystore
           else
+            echo "::warning::PLAYSTORE_KEYSTORE_BASE64 belum diisi; memakai keystore bawaan repo."
             ./gradlew bundlePlaystoreRelease \
               -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
               -PAPP_VERSION_NAME="${APP_VERSION_NAME}"
           fi
+          keytool -printcert -jarfile app/build/outputs/bundle/playstoreRelease/app-playstore-release.aab | grep -E "Owner:|SHA256:" || true
 
       - name: Prepare Release APK, Play Store AAB & version.json Manifest
         id: release_files
