@@ -1,7 +1,14 @@
 package id.sakinah.taaruf.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,10 +20,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Payment
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,14 +41,27 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
+import id.sakinah.taaruf.data.model.SakinahConstants
 import id.sakinah.taaruf.domain.ActivityStatusFormatter
 import id.sakinah.taaruf.ui.theme.ActiveGreen
 import id.sakinah.taaruf.ui.theme.DangerRed
@@ -61,6 +85,11 @@ import id.sakinah.taaruf.ui.theme.WarningAmberSoft
 @Composable
 fun UpgradeMembershipBottomSheet(
     currentPlan: PlanTier,
+    usedLikes: Int,
+    effectiveMaxLikes: Int?,
+    waShareProgress: Int,
+    bonusLikeQuota: Int,
+    isRecordingWaShare: Boolean,
     upgradeReason: String?,
     paymentOrders: List<PaymentOrder>,
     isProcessing: Boolean,
@@ -68,7 +97,9 @@ fun UpgradeMembershipBottomSheet(
     onDismiss: () -> Unit,
     onSelectPlanToPay: (PlanTier) -> Unit,
     onCheckPaymentStatus: (orderId: String?) -> Unit,
-    onReopenSnapUrl: (String) -> Unit
+    onReopenSnapUrl: (String) -> Unit,
+    onRecordWhatsAppShareStep: () -> Unit,
+    onWhatsAppShareIncomplete: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -134,12 +165,24 @@ fun UpgradeMembershipBottomSheet(
                 }
             }
 
-            // 5 Paket Keanggotaan Sakinah (Suka tanpa batas di semua paket)
+            // Pilihan Upgrade Gratis: Bagikan Iklan Unduh ke 5 Grup WhatsApp -> +2 Kesempatan Suka
+            WhatsAppShareBonusCard(
+                currentPlan = currentPlan,
+                usedLikes = usedLikes,
+                effectiveMaxLikes = effectiveMaxLikes,
+                waShareProgress = waShareProgress,
+                bonusLikeQuota = bonusLikeQuota,
+                isRecording = isRecordingWaShare,
+                onRecordShareStep = onRecordWhatsAppShareStep,
+                onShareIncomplete = onWhatsAppShareIncomplete
+            )
+
+            // 5 Paket Keanggotaan Sakinah
             PlanTierCard(
                 plan = PlanTier.FREE,
                 currentPlan = currentPlan,
                 perks = listOf(
-                    "Menyukai calon pasangan tanpa batas",
+                    "Menyukai calon pasangan maksimal 2 orang (+bonus share WA)",
                     "3 kali pembicaraan chat di setiap pilihan yang disukai",
                     "Berkomunikasi obrolan maksimal 3 orang pilihan"
                 ),
@@ -152,7 +195,7 @@ fun UpgradeMembershipBottomSheet(
                 plan = PlanTier.MEMBER_50,
                 currentPlan = currentPlan,
                 perks = listOf(
-                    "Menyukai calon pasangan tanpa batas",
+                    "Menyukai calon pasangan maksimal 5 orang (+bonus share WA)",
                     "10 kali pembicaraan chat di setiap pilihan yang disukai",
                     "Berkomunikasi obrolan maksimal 10 orang pilihan"
                 ),
@@ -165,7 +208,7 @@ fun UpgradeMembershipBottomSheet(
                 plan = PlanTier.MEMBER_100,
                 currentPlan = currentPlan,
                 perks = listOf(
-                    "Menyukai calon pasangan tanpa batas",
+                    "Menyukai calon pasangan maksimal 10 orang (+bonus share WA)",
                     "20 kali pembicaraan chat di setiap pilihan yang disukai",
                     "Berkomunikasi obrolan maksimal 20 orang pilihan"
                 ),
@@ -178,7 +221,7 @@ fun UpgradeMembershipBottomSheet(
                 plan = PlanTier.MEMBER_200,
                 currentPlan = currentPlan,
                 perks = listOf(
-                    "Menyukai calon pasangan tanpa batas",
+                    "Menyukai calon pasangan maksimal 20 orang (+bonus share WA)",
                     "30 kali pembicaraan chat di setiap pilihan yang disukai",
                     "Berkomunikasi obrolan maksimal 30 orang pilihan"
                 ),
@@ -456,4 +499,296 @@ private fun PaymentOrderItemCard(
             }
         }
     }
+}
+
+
+@Composable
+private fun WhatsAppShareBonusCard(
+    currentPlan: PlanTier,
+    usedLikes: Int,
+    effectiveMaxLikes: Int?,
+    waShareProgress: Int,
+    bonusLikeQuota: Int,
+    isRecording: Boolean,
+    onRecordShareStep: () -> Unit,
+    onShareIncomplete: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val targetGroups = SakinahConstants.WA_SHARE_TARGET_GROUPS
+    val safeProgress = waShareProgress.coerceIn(0, targetGroups - 1)
+    val nextGroupNumber = safeProgress + 1
+    var pendingShareStartMs by remember { mutableLongStateOf(0L) }
+
+    val waGreen = Color(0xFF15803D)
+    val waSoft = Color(0xFFECFDF3)
+    val waBorder = Color(0xFF86EFAC)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingShareStartMs > 0L) {
+                val elapsed = SystemClock.elapsedRealtime() - pendingShareStartMs
+                pendingShareStartMs = 0L
+                if (elapsed >= 1_500L) {
+                    onRecordShareStep()
+                } else {
+                    onShareIncomplete()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    SakinahCard(
+        containerColor = waSoft,
+        borderColor = waBorder
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Bonus Gratis: +${SakinahConstants.WA_SHARE_BONUS_LIKES} Kesempatan Suka",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF14532D)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Kirim iklan unduh Aplikasi Sakinah beserta tautan pengunduhan langsung ke $targetGroups grup WhatsApp. Setiap selesai $targetGroups grup, Anda mendapat +${SakinahConstants.WA_SHARE_BONUS_LIKES} kesempatan menyukai calon pasangan (dapat diulang).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF166534)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = waGreen
+            ) {
+                Text(
+                    text = "Gratis",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Ringkasan kuota suka aktif & bonus WA
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color.White.copy(alpha = 0.85f),
+            border = BorderStroke(1.dp, waBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val quotaText = if (effectiveMaxLikes == null) {
+                    "Kuota suka aktif: Tanpa batas (${currentPlan.title})"
+                } else {
+                    "Kuota suka aktif: $usedLikes / $effectiveMaxLikes calon (bonus WA: +$bonusLikeQuota)"
+                }
+                Text(
+                    text = quotaText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF14532D)
+                )
+                Text(
+                    text = "Tautan unduh langsung: ${SakinahConstants.DIRECT_APK_DOWNLOAD_URL}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SakinahTextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Indikator progres 5 grup WhatsApp
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Progres putaran ini: $safeProgress / $targetGroups grup WA",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF14532D)
+            )
+            Text(
+                text = "Sisa ${targetGroups - safeProgress} grup lagi",
+                style = MaterialTheme.typography.labelSmall,
+                color = waGreen
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        LinearProgressIndicator(
+            progress = { safeProgress.toFloat() / targetGroups.toFloat() },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = waGreen,
+            trackColor = Color.White
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            for (step in 1..targetGroups) {
+                val completed = step <= safeProgress
+                Surface(
+                    shape = CircleShape,
+                    color = if (completed) waGreen else Color.White,
+                    border = BorderStroke(1.dp, if (completed) waGreen else waBorder)
+                ) {
+                    Box(
+                        modifier = Modifier.size(34.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (completed) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Grup $step selesai",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "$step",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = waGreen
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Button(
+            onClick = {
+                val adText = SakinahConstants.buildWhatsAppShareAdText()
+                val launched = launchWhatsAppShareIntent(context, adText)
+                if (launched) {
+                    pendingShareStartMs = SystemClock.elapsedRealtime()
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Tidak dapat membuka WhatsApp di perangkat ini.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            enabled = !isRecording,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = waGreen)
+        ) {
+            if (isRecording) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Kirim ke Grup WhatsApp ($nextGroupNumber/$targetGroups)",
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedButton(
+            onClick = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(
+                    ClipData.newPlainText(
+                        "Iklan Sakinah",
+                        SakinahConstants.buildWhatsAppShareAdText()
+                    )
+                )
+                Toast.makeText(
+                    context,
+                    "Teks iklan & link unduh langsung berhasil disalin.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, waGreen.copy(alpha = 0.55f))
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ContentCopy,
+                contentDescription = null,
+                tint = waGreen,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Salin Teks Iklan & Link Unduh",
+                color = waGreen,
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+    }
+}
+
+private fun launchWhatsAppShareIntent(context: Context, message: String): Boolean {
+    val packages = listOf("com.whatsapp", "com.whatsapp.w4b")
+    for (pkg in packages) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+            setPackage(pkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            return runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+    }
+    // Fallback ke menu berbagi Android jika WhatsApp tidak terdeteksi
+    val fallback = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, message)
+    }
+    val chooser = Intent.createChooser(fallback, "Kirim iklan Sakinah ke Grup WhatsApp").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching {
+        context.startActivity(chooser)
+        true
+    }.getOrDefault(false)
 }

@@ -19,13 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +53,6 @@ import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.SakinahCard
 import id.sakinah.taaruf.ui.components.VerifiedBadge
 import id.sakinah.taaruf.ui.state.SakinahUiState
-import id.sakinah.taaruf.ui.theme.DangerRed
 import id.sakinah.taaruf.ui.theme.SakinahBackground
 import id.sakinah.taaruf.ui.theme.SakinahGold
 import id.sakinah.taaruf.ui.theme.SakinahGoldBorder
@@ -65,7 +61,6 @@ import id.sakinah.taaruf.ui.theme.SakinahRose
 import id.sakinah.taaruf.ui.theme.SakinahRoseBorder
 import id.sakinah.taaruf.ui.theme.SakinahRoseDark
 import id.sakinah.taaruf.ui.theme.SakinahRoseSoft
-import id.sakinah.taaruf.ui.theme.SakinahSurface
 import id.sakinah.taaruf.ui.theme.SakinahTeal
 import id.sakinah.taaruf.ui.theme.SakinahTealDark
 import id.sakinah.taaruf.ui.theme.SakinahTealSoft
@@ -78,10 +73,8 @@ fun MatchesScreen(
     onRefresh: () -> Unit,
     onOpenChat: (Profile, Boolean) -> Unit,
     onViewBiodata: (Profile, Boolean) -> Unit,
-    onOpenPrivateNotes: (MatchSummary) -> Unit,
-    onCancelMatch: (String) -> Unit
+    onOpenPrivateNotes: (MatchSummary) -> Unit
 ) {
-    var cancelTarget by remember { mutableStateOf<MatchSummary?>(null) }
     val isCurrentUserIkhwan = state.currentUser?.genderEnum == Gender.IKHWAN
 
     Column(
@@ -146,8 +139,7 @@ fun MatchesScreen(
                             showIkhwanNadzorHint = isCurrentUserIkhwan && match.isMutual,
                             onOpenChat = { onOpenChat(match.profile, true) },
                             onViewBiodata = { onViewBiodata(match.profile, true) },
-                            onOpenNotes = { onOpenPrivateNotes(match) },
-                            onCancelClick = { cancelTarget = match }
+                            onOpenNotes = { onOpenPrivateNotes(match) }
                         )
                     }
                 }
@@ -184,8 +176,7 @@ fun MatchesScreen(
                             showIkhwanNadzorHint = false,
                             onOpenChat = { onOpenChat(match.profile, false) },
                             onViewBiodata = { onViewBiodata(match.profile, false) },
-                            onOpenNotes = { onOpenPrivateNotes(match) },
-                            onCancelClick = { cancelTarget = match }
+                            onOpenNotes = { onOpenPrivateNotes(match) }
                         )
                     }
                 }
@@ -195,42 +186,6 @@ fun MatchesScreen(
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    cancelTarget?.let { match ->
-        AlertDialog(
-            onDismissRequest = { cancelTarget = null },
-            containerColor = SakinahSurface,
-            shape = RoundedCornerShape(20.dp),
-            title = {
-                Text(
-                    text = if (match.isMutual) "Batalkan Kecocokan?" else "Batalkan Pilihan?",
-                    style = MaterialTheme.typography.titleLarge
-                )
-            },
-            text = {
-                Text(
-                    text = "Anda akan membatalkan pilihan ta'aruf dengan ${match.profile.displayName(match.isMutual)}. Ruang obrolan tidak lagi tersedia setelah dibatalkan.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onCancelMatch(match.profile.id)
-                        cancelTarget = null
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) {
-                    Text("Ya, Batalkan")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { cancelTarget = null }) {
-                    Text("Kembali")
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -277,8 +232,7 @@ private fun MatchItemCard(
     showIkhwanNadzorHint: Boolean,
     onOpenChat: (() -> Unit)?,
     onViewBiodata: () -> Unit,
-    onOpenNotes: () -> Unit,
-    onCancelClick: () -> Unit
+    onOpenNotes: () -> Unit
 ) {
     val profile = match.profile
     val stage = match.note?.stage
@@ -433,53 +387,31 @@ private fun MatchItemCard(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Baris Aksi Sekunder: Catatan Pribadi & Tahap Ta'aruf + Batal
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Baris Aksi Sekunder: Catatan Pribadi & Tahap Ta'aruf
+        Surface(
+            onClick = onOpenNotes,
+            shape = RoundedCornerShape(12.dp),
+            color = SakinahRoseSoft,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Surface(
-                onClick = onOpenNotes,
-                shape = RoundedCornerShape(12.dp),
-                color = SakinahRoseSoft,
-                modifier = Modifier.weight(1.4f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditNote,
-                        contentDescription = null,
-                        tint = SakinahRoseDark,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Catatan Pribadi & Tahap",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SakinahRoseDark,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            OutlinedButton(
-                onClick = onCancelClick,
-                modifier = Modifier.weight(0.75f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f)),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
+                    imageVector = Icons.Rounded.EditNote,
                     contentDescription = null,
-                    tint = DangerRed,
-                    modifier = Modifier.size(16.dp)
+                    tint = SakinahRoseDark,
+                    modifier = Modifier.size(17.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Batal", color = DangerRed, style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Catatan Pribadi & Tahap Ta'aruf",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SakinahRoseDark,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

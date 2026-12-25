@@ -17,6 +17,7 @@ import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
 import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.ShareBonusResult
 import id.sakinah.taaruf.data.model.ProfileUpdatePayload
 import id.sakinah.taaruf.data.model.SignUpInput
 import id.sakinah.taaruf.data.remote.CpanelApiClient
@@ -473,6 +474,11 @@ class CpanelApiSakinahRepository(
             put("approve", approve)
         }.toString()
         apiClient.postJson("photo-requests/respond", body, requireAuth = true)
+    }
+
+    override suspend fun recordWhatsAppShareStep(): ShareBonusResult {
+        val raw = apiClient.postJson("share-bonus/whatsapp", "{}", requireAuth = true)
+        return json.decodeFromString<ShareBonusResult>(raw)
     }
 
     companion object {

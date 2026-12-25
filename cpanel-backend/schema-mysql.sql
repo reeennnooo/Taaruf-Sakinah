@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS profiles (
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     hide_full_name_until_match TINYINT(1) NOT NULL DEFAULT 0,
     plan_tier ENUM('free', 'member_50', 'member_100', 'member', 'vip') NOT NULL DEFAULT 'free',
+    bonus_like_quota INT UNSIGNED NOT NULL DEFAULT 0,
+    wa_share_progress TINYINT UNSIGNED NOT NULL DEFAULT 0,
     chat_warning_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
     is_chat_blocked TINYINT(1) NOT NULL DEFAULT 0,
     chat_blocked_reason VARCHAR(255) NOT NULL DEFAULT '',

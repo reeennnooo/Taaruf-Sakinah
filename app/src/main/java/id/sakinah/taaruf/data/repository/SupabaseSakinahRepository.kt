@@ -30,6 +30,7 @@ import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
 import id.sakinah.taaruf.data.model.PrivateNoteUpsertPayload
 import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.ShareBonusResult
 import id.sakinah.taaruf.data.model.ProfileInsertPayload
 import id.sakinah.taaruf.data.model.ProfileUpdatePayload
 import id.sakinah.taaruf.data.model.QuotaExceededException
@@ -351,13 +352,7 @@ class SupabaseSakinahRepository(
     }
 
     override suspend fun cancelLike(targetUserId: String) {
-        val userId = requireUserId()
-        client.postgrest.from("likes").delete {
-            filter {
-                eq("from_user_id", userId)
-                eq("to_user_id", targetUserId)
-            }
-        }
+        throw IllegalStateException("Pilihan calon yang sudah disukai tidak dapat dibatalkan.")
     }
 
     override suspend fun savePrivateNote(
@@ -967,5 +962,10 @@ class SupabaseSakinahRepository(
                 put("p_approve", approve)
             }
         )
+    }
+
+    override suspend fun recordWhatsAppShareStep(): ShareBonusResult {
+        return client.postgrest.rpc(function = "record_whatsapp_share_bonus")
+            .decodeAs<ShareBonusResult>()
     }
 }

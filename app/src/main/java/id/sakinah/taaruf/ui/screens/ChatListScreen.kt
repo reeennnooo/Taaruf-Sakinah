@@ -133,8 +133,13 @@ fun ChatListScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         PlanTierBadge(plan = plan)
+                        val maxLikes = me.effectiveMaxLikes
                         Text(
-                            text = "Suka: Tanpa Batas",
+                            text = if (maxLikes == null) {
+                                "Suka: Tanpa Batas"
+                            } else {
+                                "Suka: ${state.outgoingLikeCount}/$maxLikes calon"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = SakinahTealDark,
                             fontWeight = FontWeight.SemiBold

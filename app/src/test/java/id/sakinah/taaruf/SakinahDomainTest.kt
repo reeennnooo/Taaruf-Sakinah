@@ -125,24 +125,24 @@ class SakinahDomainTest {
 
     @Test
     fun planTierQuotas_matchSpecification() {
-        // Semua paket menyukai tanpa batas (maxLikes == null)
+        // Kuota menyukai: Gratis 2, 50rb 5, 100rb 10, 200rb 20, 500rb tanpa batas
         assertEquals(0, PlanTier.FREE.priceRupiah)
-        assertNull(PlanTier.FREE.maxLikes)
+        assertEquals(2, PlanTier.FREE.maxLikes)
         assertEquals(3, PlanTier.FREE.maxChatPartners)
         assertEquals(3, PlanTier.FREE.maxMessagesPerMatch)
 
         assertEquals(50_000, PlanTier.MEMBER_50.priceRupiah)
-        assertNull(PlanTier.MEMBER_50.maxLikes)
+        assertEquals(5, PlanTier.MEMBER_50.maxLikes)
         assertEquals(10, PlanTier.MEMBER_50.maxChatPartners)
         assertEquals(10, PlanTier.MEMBER_50.maxMessagesPerMatch)
 
         assertEquals(100_000, PlanTier.MEMBER_100.priceRupiah)
-        assertNull(PlanTier.MEMBER_100.maxLikes)
+        assertEquals(10, PlanTier.MEMBER_100.maxLikes)
         assertEquals(20, PlanTier.MEMBER_100.maxChatPartners)
         assertEquals(20, PlanTier.MEMBER_100.maxMessagesPerMatch)
 
         assertEquals(200_000, PlanTier.MEMBER_200.priceRupiah)
-        assertNull(PlanTier.MEMBER_200.maxLikes)
+        assertEquals(20, PlanTier.MEMBER_200.maxLikes)
         assertEquals(30, PlanTier.MEMBER_200.maxChatPartners)
         assertEquals(30, PlanTier.MEMBER_200.maxMessagesPerMatch)
 
@@ -195,12 +195,45 @@ class SakinahDomainTest {
         val repo = DemoSakinahRepository()
         repo.signInDemoAccount("ikhwan")
 
-        // 1. Menyukai seluruh calon yang ada (4 calon + 1 yang sudah cocok = 5 calon) harus berhasil tanpa batas
+        // 1. Paket Gratis: kuota dasar 2 orang (1 sudah cocok + 1 baru), ke-3 harus ditolak sebelum bonus share WA
         val candidates = repo.fetchExploreCandidates()
         assertTrue(candidates.size >= 4)
-        candidates.forEach { candidate ->
-            repo.likeProfile(candidate)
+        repo.likeProfile(candidates[0])
+        assertEquals(2, repo.getOutgoingLikeCount())
+
+        try {
+            repo.likeProfile(candidates[1])
+            fail("Calon ke-3 pada paket Gratis seharusnya terkena kuota suka")
+        } catch (e: QuotaExceededException) {
+            assertEquals(QuotaKind.LIKES, e.kind)
         }
+
+        // Pembatalan suka harus ditolak agar kuota suka tidak bisa diakali
+        try {
+            repo.cancelLike(candidates[0].id)
+            fail("cancelLike seharusnya ditolak")
+        } catch (_: IllegalStateException) {
+            // Diharapkan ditolak
+        }
+
+        // Kirim iklan ke 5 grup WA sebanyak 2 putaran (10 grup) -> +4 bonus kesempatan suka (total 6)
+        repeat(10) { step ->
+            val res = repo.recordWhatsAppShareStep()
+            if ((step + 1) % 5 == 0) {
+                assertTrue(res.rewardGranted)
+                assertEquals(2, res.rewardAmount)
+                assertEquals(0, res.waShareProgress)
+            } else {
+                assertFalse(res.rewardGranted)
+            }
+        }
+        assertEquals(4, repo.getCurrentProfile()!!.bonusLikeQuota)
+        assertEquals(6, repo.getCurrentProfile()!!.effectiveMaxLikes)
+
+        // Setelah mendapat bonus WA, bisa menyukai 3 calon berikutnya
+        repo.likeProfile(candidates[1])
+        repo.likeProfile(candidates[2])
+        repo.likeProfile(candidates[3])
         assertTrue(repo.getOutgoingLikeCount() >= 5)
 
         // 2. Paket Gratis: maks 3x chat per pilihan yang disukai
@@ -867,5 +900,14 @@ class SakinahDomainTest {
         // Masuk kembali dengan sandi baru berhasil
         val relogged = repo.signIn("reeennnooo@gmail.com", "sandibaru99")
         assertTrue(relogged.isSuperAdmin)
+    }
+
+    @Test
+    fun whatsappShareAdText_containsDirectDownloadLink() {
+        val adText = SakinahConstants.buildWhatsAppShareAdText()
+        assertTrue(adText.contains(SakinahConstants.DIRECT_APK_DOWNLOAD_URL))
+        assertTrue(adText.contains("Sakinah-latest.apk"))
+        assertEquals(5, SakinahConstants.WA_SHARE_TARGET_GROUPS)
+        assertEquals(2, SakinahConstants.WA_SHARE_BONUS_LIKES)
     }
 }

@@ -24,6 +24,8 @@ import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
 import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.SakinahConstants
+import id.sakinah.taaruf.data.model.ShareBonusResult
 import id.sakinah.taaruf.data.model.ProfileUpdatePayload
 import id.sakinah.taaruf.data.model.QaAgama
 import id.sakinah.taaruf.data.model.QaNikah
@@ -1050,7 +1052,7 @@ class DemoSakinahRepository : SakinahRepository {
 
     override suspend fun getOutgoingLikeCount(): Int {
         val me = requireActiveProfile()
-        return likes.count { it.fromUserId == me.id && !isBlockedBetween(me.id, it.toUserId) }
+        return likes.count { it.fromUserId == me.id }
     }
 
     override suspend fun likeProfile(targetProfile: Profile): LikeActionResult {
@@ -1059,8 +1061,18 @@ class DemoSakinahRepository : SakinahRepository {
             throw IllegalStateException("Interaksi tidak tersedia karena akun saling memblokir.")
         }
 
-        // Menyukai calon tanpa batas untuk seluruh paket
-        if (likes.none { it.fromUserId == me.id && it.toUserId == targetProfile.id }) {
+        val alreadyLiked = likes.any { it.fromUserId == me.id && it.toUserId == targetProfile.id }
+        if (!alreadyLiked) {
+            val maxLikes = me.effectiveMaxLikes
+            if (maxLikes != null) {
+                val used = likes.count { it.fromUserId == me.id }
+                if (used >= maxLikes) {
+                    throw QuotaExceededException(
+                        kind = QuotaKind.LIKES,
+                        message = "Kuota menyukai calon pasangan Anda sudah mencapai batas ($maxLikes orang). Silakan upgrade paket atau bagikan iklan ke 5 grup WhatsApp untuk mendapat +2 kesempatan menyukai."
+                    )
+                }
+            }
             likes.add(
                 LikeRecord(
                     id = "like-${UUID.randomUUID()}",
@@ -1092,8 +1104,39 @@ class DemoSakinahRepository : SakinahRepository {
     }
 
     override suspend fun cancelLike(targetUserId: String) {
+        throw IllegalStateException("Pilihan calon yang sudah disukai tidak dapat dibatalkan.")
+    }
+
+    override suspend fun recordWhatsAppShareStep(): ShareBonusResult {
+        delay(120)
         val me = requireActiveProfile()
-        likes.removeAll { it.fromUserId == me.id && it.toUserId == targetUserId }
+        var nextProgress = me.waShareProgress + 1
+        var bonus = me.bonusLikeQuota.coerceAtLeast(0)
+        var granted = false
+        var amount = 0
+        if (nextProgress >= SakinahConstants.WA_SHARE_TARGET_GROUPS) {
+            nextProgress = 0
+            bonus += SakinahConstants.WA_SHARE_BONUS_LIKES
+            granted = true
+            amount = SakinahConstants.WA_SHARE_BONUS_LIKES
+        }
+        profiles[me.id] = me.copy(
+            waShareProgress = nextProgress,
+            bonusLikeQuota = bonus
+        )
+        val msg = if (granted) {
+            "Alhamdulillah! Pengiriman ke ${SakinahConstants.WA_SHARE_TARGET_GROUPS} grup WhatsApp selesai. Anda mendapatkan +$amount kesempatan menyukai calon pasangan (total bonus aktif: +$bonus)."
+        } else {
+            val remaining = SakinahConstants.WA_SHARE_TARGET_GROUPS - nextProgress
+            "Tercatat kirim ke grup WhatsApp ($nextProgress/${SakinahConstants.WA_SHARE_TARGET_GROUPS}). Kirim ke $remaining grup lagi untuk mendapat +${SakinahConstants.WA_SHARE_BONUS_LIKES} kesempatan menyukai."
+        }
+        return ShareBonusResult(
+            waShareProgress = nextProgress,
+            bonusLikeQuota = bonus,
+            rewardGranted = granted,
+            rewardAmount = amount,
+            message = msg
+        )
     }
 
     override suspend fun savePrivateNote(

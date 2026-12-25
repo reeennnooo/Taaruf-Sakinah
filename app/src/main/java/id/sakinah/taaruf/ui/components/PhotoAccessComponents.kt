@@ -1,13 +1,15 @@
 package id.sakinah.taaruf.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -41,15 +43,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import id.sakinah.taaruf.R
 import id.sakinah.taaruf.data.model.Gender
 import id.sakinah.taaruf.data.model.PhotoAccess
 import id.sakinah.taaruf.data.model.PhotoRequestItem
@@ -91,73 +93,27 @@ fun PhotoSilhouette(
 ) {
     val isFemale = gender == Gender.AKHWAT
     val backdrop = if (isFemale) {
-        listOf(Color(0xFFFDE7F0), Color(0xFFF9C5DB))
+        listOf(Color(0xFFFDE7F0), Color(0xFFF7C6DA))
     } else {
-        listOf(Color(0xFFDDF4F0), Color(0xFFA9DDD5))
+        listOf(Color(0xFFE4E9EF), Color(0xFFC9D2DC))
     }
-    val shade = if (isFemale) Color(0xFF9D174D).copy(alpha = 0.58f) else Color(0xFF115E59).copy(alpha = 0.58f)
-    val faceTone = Color.White.copy(alpha = 0.50f)
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        drawRect(brush = Brush.verticalGradient(backdrop))
-
-        // Bahu
-        drawOval(
-            color = shade,
-            topLeft = Offset(w * 0.04f, h * 0.70f),
-            size = Size(w * 0.92f, h * 0.70f)
+    Box(
+        modifier = modifier.background(Brush.verticalGradient(backdrop)),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Image(
+            painter = painterResource(
+                id = if (isFemale) R.drawable.silhouette_woman else R.drawable.silhouette_man
+            ),
+            contentDescription = if (isFemale) "Bayangan wanita berjilbab" else "Bayangan laki-laki",
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 8.dp, start = 6.dp, end = 6.dp),
+            alpha = 0.92f
         )
-
-        if (isFemale) {
-            // Jilbab: lingkar kepala + kain menjuntai hingga dada
-            val drape = Path().apply {
-                moveTo(w * 0.22f, h * 0.40f)
-                lineTo(w * 0.78f, h * 0.40f)
-                quadraticTo(w * 0.90f, h * 0.64f, w * 0.96f, h * 0.84f)
-                lineTo(w * 0.04f, h * 0.84f)
-                quadraticTo(w * 0.10f, h * 0.64f, w * 0.22f, h * 0.40f)
-                close()
-            }
-            drawPath(path = drape, color = shade)
-            drawOval(
-                color = shade,
-                topLeft = Offset(w * 0.19f, h * 0.12f),
-                size = Size(w * 0.62f, h * 0.55f)
-            )
-            // Wajah (bukaan jilbab)
-            drawOval(
-                color = faceTone,
-                topLeft = Offset(w * 0.33f, h * 0.24f),
-                size = Size(w * 0.34f, h * 0.34f)
-            )
-        } else {
-            // Leher
-            drawRect(
-                color = shade,
-                topLeft = Offset(w * 0.43f, h * 0.50f),
-                size = Size(w * 0.14f, h * 0.22f)
-            )
-            // Kepala
-            drawOval(
-                color = shade,
-                topLeft = Offset(w * 0.30f, h * 0.20f),
-                size = Size(w * 0.40f, h * 0.40f)
-            )
-            // Peci
-            drawRoundRect(
-                color = shade.copy(alpha = 0.85f),
-                topLeft = Offset(w * 0.31f, h * 0.14f),
-                size = Size(w * 0.38f, h * 0.12f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f, w * 0.08f)
-            )
-            drawOval(
-                color = faceTone,
-                topLeft = Offset(w * 0.37f, h * 0.30f),
-                size = Size(w * 0.26f, h * 0.26f)
-            )
-        }
     }
 }
 

@@ -40,40 +40,40 @@ enum class PlanTier(
         title = "Paket Gratis",
         priceRupiah = 0,
         priceLabel = "Rp 0",
-        maxLikes = null,
+        maxLikes = 2,
         maxChatPartners = 3,
         maxMessagesPerMatch = 3,
-        tagline = "Suka tanpa batas • Chat 3 orang pilihan (3x chat/pilihan)"
+        tagline = "Suka 2 calon (+bonus WA) • Chat 3 orang (3x chat/pilihan)"
     ),
     MEMBER_50(
         dbValue = "member_50",
         title = "Member 50 Rb",
         priceRupiah = 50_000,
         priceLabel = "Rp 50.000",
-        maxLikes = null,
+        maxLikes = 5,
         maxChatPartners = 10,
         maxMessagesPerMatch = 10,
-        tagline = "Suka tanpa batas • Chat 10 orang pilihan (10x chat/pilihan)"
+        tagline = "Suka 5 calon • Chat 10 orang pilihan (10x chat/pilihan)"
     ),
     MEMBER_100(
         dbValue = "member_100",
         title = "Member 100 Rb",
         priceRupiah = 100_000,
         priceLabel = "Rp 100.000",
-        maxLikes = null,
+        maxLikes = 10,
         maxChatPartners = 20,
         maxMessagesPerMatch = 20,
-        tagline = "Suka tanpa batas • Chat 20 orang pilihan (20x chat/pilihan)"
+        tagline = "Suka 10 calon • Chat 20 orang pilihan (20x chat/pilihan)"
     ),
     MEMBER_200(
         dbValue = "member",
         title = "Member 200 Rb",
         priceRupiah = 200_000,
         priceLabel = "Rp 200.000",
-        maxLikes = null,
+        maxLikes = 20,
         maxChatPartners = 30,
         maxMessagesPerMatch = 30,
-        tagline = "Suka tanpa batas • Chat 30 orang pilihan (30x chat/pilihan)"
+        tagline = "Suka 20 calon • Chat 30 orang pilihan (30x chat/pilihan)"
     ),
     VIP(
         dbValue = "vip",
@@ -239,6 +239,8 @@ data class Profile(
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("hide_full_name_until_match") val hideFullNameUntilMatch: Boolean = false,
     @SerialName("plan_tier") val planTier: String = "free",
+    @SerialName("bonus_like_quota") val bonusLikeQuota: Int = 0,
+    @SerialName("wa_share_progress") val waShareProgress: Int = 0,
     @SerialName("chat_warning_count") val chatWarningCount: Int = 0,
     @SerialName("is_chat_blocked") val isChatBlocked: Boolean = false,
     @SerialName("chat_blocked_reason") val chatBlockedReason: String = "",
@@ -253,6 +255,10 @@ data class Profile(
     /** Foto asli dapat ditampilkan (milik sendiri, disetujui pemilik, atau Super Admin). */
     val genderEnum: Gender get() = Gender.fromDb(gender)
     val planEnum: PlanTier get() = PlanTier.fromDb(planTier)
+
+    /** Total kuota menyukai calon pasangan (kuota paket + bonus share 5 grup WhatsApp; null = tanpa batas). */
+    val effectiveMaxLikes: Int?
+        get() = planEnum.maxLikes?.let { it + bonusLikeQuota.coerceAtLeast(0) }
     val roleEnum: UserRole get() = UserRole.fromDb(role)
     val isSuperAdmin: Boolean get() = roleEnum == UserRole.SUPER_ADMIN
     val hasPhoto: Boolean get() = photoUrl.isNotBlank()
@@ -649,4 +655,14 @@ data class SupabasePhotoRequestRow(
     @SerialName("status") val status: String = "pending",
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = ""
+)
+
+
+@Serializable
+data class ShareBonusResult(
+    @SerialName("wa_share_progress") val waShareProgress: Int = 0,
+    @SerialName("bonus_like_quota") val bonusLikeQuota: Int = 0,
+    @SerialName("reward_granted") val rewardGranted: Boolean = false,
+    @SerialName("reward_amount") val rewardAmount: Int = 0,
+    @SerialName("message") val message: String = ""
 )

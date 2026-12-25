@@ -48,6 +48,17 @@ const PLAN_CHAT_LIMITS = [
     'vip'        => ['max_partners' => null, 'max_messages' => null],
 ];
 
+const PLAN_LIKE_LIMITS = [
+    'free'       => 2,
+    'member_50'  => 5,
+    'member_100' => 10,
+    'member'     => 20,
+    'vip'        => null,
+];
+
+const WA_SHARE_TARGET_GROUPS = 5;
+const WA_SHARE_BONUS_LIKES = 2;
+
 const ALLOWED_STAGES = [
     'Perkenalan',
     'Tukar CV',
@@ -217,6 +228,8 @@ function formatProfileRow(array $row, bool $includeWaliSecret = false): array {
         'is_active'                  => ((int) ($row['is_active'] ?? 1)) === 1,
         'hide_full_name_until_match' => ((int) ($row['hide_full_name_until_match'] ?? 0)) === 1,
         'plan_tier'                  => (string) ($row['plan_tier'] ?? 'free'),
+        'bonus_like_quota'           => (int) ($row['bonus_like_quota'] ?? 0),
+        'wa_share_progress'          => (int) ($row['wa_share_progress'] ?? 0),
         'chat_warning_count'         => (int) ($row['chat_warning_count'] ?? 0),
         'is_chat_blocked'            => ((int) ($row['is_chat_blocked'] ?? 0)) === 1,
         'chat_blocked_reason'        => (string) ($row['chat_blocked_reason'] ?? ''),
@@ -377,7 +390,7 @@ function connectDb(array $config): PDO {
 // 2B. AUTO-MIGRASI SKEMA DATABASE (IDEMPOTEN & BERBASIS VERSI)
 // -----------------------------------------------------------------------------
 
-const SCHEMA_VERSION = '2026_12_24_004_photo_access_requests';
+const SCHEMA_VERSION = '2026_12_24_005_like_quotas_wa_share_bonus';
 
 function getSchemaMigrations(): array {
     return [
@@ -436,6 +449,10 @@ function getSchemaMigrations(): array {
                     FOREIGN KEY (owner_id) REFERENCES profiles (id) ON DELETE CASCADE,
                 CONSTRAINT chk_photo_access_no_self CHECK (requester_id <> owner_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ],
+        '2026_12_24_005_like_quotas_wa_share_bonus' => [
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bonus_like_quota INT UNSIGNED NOT NULL DEFAULT 0 AFTER plan_tier",
+            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS wa_share_progress TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER bonus_like_quota",
         ],
     ];
 }
@@ -1181,16 +1198,7 @@ try {
 
     // ---- LIKES: OUTGOING COUNT ----
     if ($route === 'likes/count' && $method === 'GET') {
-        $stmt = $pdo->prepare(
-            'SELECT COUNT(*)
-             FROM likes l
-             WHERE l.from_user_id = ?
-               AND NOT EXISTS (
-                   SELECT 1 FROM blocks b
-                   WHERE (b.blocker_id = l.from_user_id AND b.blocked_id = l.to_user_id)
-                      OR (b.blocker_id = l.to_user_id AND b.blocked_id = l.from_user_id)
-               )'
-        );
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM likes WHERE from_user_id = ?');
         $stmt->execute([$meId]);
         respond(['count' => (int) $stmt->fetchColumn()]);
     }
@@ -1210,7 +1218,7 @@ try {
 
         $pdo->beginTransaction();
         try {
-            $meStmt = $pdo->prepare('SELECT role, gender, plan_tier FROM profiles WHERE id = ? FOR UPDATE');
+            $meStmt = $pdo->prepare('SELECT role, gender, plan_tier, bonus_like_quota FROM profiles WHERE id = ? FOR UPDATE');
             $meStmt->execute([$meId]);
             $meRow = $meStmt->fetch();
 
@@ -1235,12 +1243,30 @@ try {
                 respondError('Profil calon sedang tidak aktif di daftar Jelajahi.', 400);
             }
 
-            // Cek apakah sudah pernah menyukai sebelumnya (menyukai tanpa batas untuk semua paket)
+            // Cek apakah sudah pernah menyukai sebelumnya & tegakkan kuota menyukai per paket + bonus share WA
             $dupStmt = $pdo->prepare('SELECT 1 FROM likes WHERE from_user_id = ? AND to_user_id = ? LIMIT 1');
             $dupStmt->execute([$meId, $targetId]);
             $alreadyLiked = (bool) $dupStmt->fetchColumn();
 
             if (!$alreadyLiked) {
+                $tier = (string) ($meRow['plan_tier'] ?? 'free');
+                $baseLimit = array_key_exists($tier, PLAN_LIKE_LIMITS) ? PLAN_LIKE_LIMITS[$tier] : PLAN_LIKE_LIMITS['free'];
+                if ($baseLimit !== null) {
+                    $bonusQuota = max(0, (int) ($meRow['bonus_like_quota'] ?? 0));
+                    $maxAllowed = $baseLimit + $bonusQuota;
+                    $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM likes WHERE from_user_id = ?');
+                    $cntStmt->execute([$meId]);
+                    $currentCount = (int) $cntStmt->fetchColumn();
+                    if ($currentCount >= $maxAllowed) {
+                        $pdo->rollBack();
+                        respondError(
+                            "Kuota menyukai calon pasangan Anda sudah mencapai batas ($maxAllowed orang). Silakan upgrade paket atau bagikan iklan Sakinah ke 5 grup WhatsApp untuk mendapat +2 kesempatan menyukai.",
+                            403,
+                            'QUOTA_LIKES_EXCEEDED'
+                        );
+                    }
+                }
+
                 $ins = $pdo->prepare(
                     'INSERT INTO likes (id, from_user_id, to_user_id, created_at)
                      VALUES (?, ?, ?, UTC_TIMESTAMP())'
@@ -1263,15 +1289,59 @@ try {
         respond(['is_mutual_match' => $isMutual]);
     }
 
-    // ---- LIKES: CANCEL ----
+    // ---- LIKES: CANCEL (DINONAKTIFKAN AGAR KUOTA SUKA TETAP ADIL) ----
     if ($route === 'likes/cancel' && $method === 'POST') {
-        $body = readJsonBody();
-        $targetId = trim((string) ($body['to_user_id'] ?? ''));
-        if ($targetId === '') {
-            respondError('Target pengguna wajib diisi.', 400);
+        respondError("Pilihan calon yang sudah disukai tidak dapat dibatalkan.", 403);
+    }
+
+    // ---- SHARE BONUS: KIRIM IKLAN KE 5 GRUP WHATSAPP (+2 KUOTA SUKA) ----
+    if ($route === 'share-bonus/whatsapp' && $method === 'POST') {
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare('SELECT wa_share_progress, bonus_like_quota FROM profiles WHERE id = ? FOR UPDATE');
+            $stmt->execute([$meId]);
+            $row = $stmt->fetch();
+            if (!$row) {
+                $pdo->rollBack();
+                respondError('Profil tidak ditemukan.', 404);
+            }
+            $nextProgress = ((int) ($row['wa_share_progress'] ?? 0)) + 1;
+            $bonusQuota = max(0, (int) ($row['bonus_like_quota'] ?? 0));
+            $rewardGranted = false;
+            $rewardAmount = 0;
+
+            if ($nextProgress >= WA_SHARE_TARGET_GROUPS) {
+                $nextProgress = 0;
+                $bonusQuota += WA_SHARE_BONUS_LIKES;
+                $rewardGranted = true;
+                $rewardAmount = WA_SHARE_BONUS_LIKES;
+            }
+
+            $upd = $pdo->prepare(
+                'UPDATE profiles
+                 SET wa_share_progress = ?, bonus_like_quota = ?, updated_at = UTC_TIMESTAMP()
+                 WHERE id = ?'
+            );
+            $upd->execute([$nextProgress, $bonusQuota, $meId]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
         }
-        $pdo->prepare('DELETE FROM likes WHERE from_user_id = ? AND to_user_id = ?')->execute([$meId, $targetId]);
-        respond(['ok' => true]);
+
+        $msg = $rewardGranted
+            ? "Alhamdulillah! Pengiriman ke 5 grup WhatsApp selesai. Anda mendapatkan +$rewardAmount kesempatan menyukai calon pasangan (total bonus aktif: +$bonusQuota)."
+            : "Tercatat kirim ke grup WhatsApp ($nextProgress/" . WA_SHARE_TARGET_GROUPS . "). Kirim ke " . (WA_SHARE_TARGET_GROUPS - $nextProgress) . " grup lagi untuk mendapatkan +" . WA_SHARE_BONUS_LIKES . " kesempatan menyukai.";
+
+        respond([
+            'wa_share_progress' => $nextProgress,
+            'bonus_like_quota'  => $bonusQuota,
+            'reward_granted'    => $rewardGranted,
+            'reward_amount'     => $rewardAmount,
+            'message'           => $msg,
+        ]);
     }
 
     // ---- MATCHES & PRIVATE NOTES ----

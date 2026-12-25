@@ -593,8 +593,7 @@ fun SakinahRootScreen(
                             onRefresh = viewModel::refreshMatches,
                             onOpenChat = viewModel::openChat,
                             onViewBiodata = viewModel::openBiodataSheet,
-                            onOpenPrivateNotes = viewModel::openPrivateNoteSheet,
-                            onCancelMatch = viewModel::cancelMatchOrLike
+                            onOpenPrivateNotes = viewModel::openPrivateNoteSheet
                         )
                         2 -> ChatListScreen(
                             state = state,
@@ -808,6 +807,11 @@ fun SakinahRootScreen(
     if (state.showUpgradeSheet) {
         UpgradeMembershipBottomSheet(
             currentPlan = currentUser.planEnum,
+            usedLikes = state.outgoingLikeCount,
+            effectiveMaxLikes = currentUser.effectiveMaxLikes,
+            waShareProgress = currentUser.waShareProgress,
+            bonusLikeQuota = currentUser.bonusLikeQuota,
+            isRecordingWaShare = state.isRecordingWaShare,
             upgradeReason = state.upgradeReason,
             paymentOrders = state.paymentOrders,
             isProcessing = state.isProcessingPayment,
@@ -815,7 +819,9 @@ fun SakinahRootScreen(
             onDismiss = viewModel::closeUpgradeSheet,
             onSelectPlanToPay = viewModel::startMidtransPayment,
             onCheckPaymentStatus = viewModel::checkPaymentStatus,
-            onReopenSnapUrl = { url -> launchCustomTabUrl(context, url) }
+            onReopenSnapUrl = { url -> launchCustomTabUrl(context, url) },
+            onRecordWhatsAppShareStep = viewModel::recordWhatsAppShareStep,
+            onWhatsAppShareIncomplete = viewModel::notifyWhatsAppShareIncomplete
         )
     }
 

@@ -183,4 +183,27 @@ object SakinahConstants {
         "20:00 WIB",
         "21:00 WIB"
     )
+
+    const val DIRECT_APK_DOWNLOAD_URL =
+        "https://github.com/reeennnooo/Taaruf-Sakinah/releases/latest/download/Sakinah-latest.apk"
+
+    const val WA_SHARE_TARGET_GROUPS = 5
+    const val WA_SHARE_BONUS_LIKES = 2
+
+    fun buildWhatsAppShareAdText(): String = buildString {
+        appendLine("Assalamu'alaikum warahmatullahi wabarakatuh \uD83C\uDF3F")
+        appendLine()
+        appendLine("Sedang berikhtiar mencari pasangan hidup dengan cara yang syar'i, aman, dan terjaga adabnya?")
+        appendLine("Yuk bergabung di *Aplikasi Ta'aruf Islami Sakinah*!")
+        appendLine()
+        appendLine("\u2728 Fitur unggulan Sakinah:")
+        appendLine("\u2022 Biodata ta'aruf mendalam & privasi terjaga")
+        appendLine("\u2022 Foto calon dilindungi (izin khusus pemilik foto)")
+        appendLine("\u2022 Obrolan terawasi & langsung terhubung dengan Wali untuk Nadzor")
+        appendLine()
+        appendLine("\uD83D\uDCF2 Unduh langsung aplikasi Sakinah (APK resmi) di sini:")
+        appendLine(DIRECT_APK_DOWNLOAD_URL)
+        appendLine()
+        append("Semoga Allah memudahkan ikhtiar kita menuju keluarga sakinah, mawaddah, warahmah. Aamiin \uD83E\uDD32")
+    }
 }

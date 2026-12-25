@@ -14,6 +14,7 @@ import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.PrivateNote
 import id.sakinah.taaruf.data.model.Profile
+import id.sakinah.taaruf.data.model.ShareBonusResult
 import id.sakinah.taaruf.data.model.ProfileUpdatePayload
 import id.sakinah.taaruf.data.model.SignUpInput
 import kotlinx.coroutines.flow.Flow
@@ -77,6 +78,9 @@ interface SakinahRepository {
     suspend fun createMidtransPayment(targetTier: PlanTier): MidtransPaymentResponse
     suspend fun fetchPaymentOrders(): List<PaymentOrder>
     suspend fun checkPaymentStatus(orderId: String? = null): Profile
+
+    /** Mencatat 1 pengiriman iklan ke grup WhatsApp (setiap 5 grup memberi +2 kuota suka). */
+    suspend fun recordWhatsAppShareStep(): ShareBonusResult
 
     // Panel Super Admin
     suspend fun fetchAdminDashboard(): AdminDashboardData

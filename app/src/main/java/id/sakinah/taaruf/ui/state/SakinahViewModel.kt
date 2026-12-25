@@ -96,6 +96,7 @@ data class SakinahUiState(
     val upgradeReason: String? = null,
     val paymentOrders: List<PaymentOrder> = emptyList(),
     val isProcessingPayment: Boolean = false,
+    val isRecordingWaShare: Boolean = false,
     val pendingSnapUrl: String? = null,
 
     // Panel Super Admin
@@ -1123,6 +1124,50 @@ class SakinahViewModel(
 
     fun closeUpgradeSheet() {
         _uiState.update { it.copy(showUpgradeSheet = false, upgradeReason = null) }
+    }
+
+    fun recordWhatsAppShareStep() {
+        if (_uiState.value.isRecordingWaShare) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRecordingWaShare = true) }
+            runCatching { repository.recordWhatsAppShareStep() }
+                .onSuccess { res ->
+                    _uiState.update { state ->
+                        val updatedMe = state.currentUser?.copy(
+                            waShareProgress = res.waShareProgress,
+                            bonusLikeQuota = res.bonusLikeQuota
+                        )
+                        state.copy(
+                            currentUser = updatedMe,
+                            isRecordingWaShare = false,
+                            upgradeReason = if (res.rewardGranted) null else state.upgradeReason,
+                            snackbarMessage = res.message.ifBlank {
+                                if (res.rewardGranted) {
+                                    "Alhamdulillah! Anda mendapatkan +${res.rewardAmount} kesempatan menyukai calon pasangan."
+                                } else {
+                                    "Progres berbagi WhatsApp: ${res.waShareProgress}/5 grup."
+                                }
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isRecordingWaShare = false,
+                            snackbarMessage = friendlyError(err, "Belum dapat mencatat progres berbagi WhatsApp.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun notifyWhatsAppShareIncomplete() {
+        _uiState.update {
+            it.copy(
+                snackbarMessage = "Pastikan pesan iklan sudah dikirim ke 1 grup WhatsApp sebelum kembali ke Sakinah."
+            )
+        }
     }
 
     fun startMidtransPayment(targetTier: PlanTier) {
