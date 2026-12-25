@@ -73,6 +73,36 @@ android {
             "UPDATE_GITHUB_API_URL",
             "\"${readConfigProperty("UPDATE_GITHUB_API_URL", "https://api.github.com/repos/reeennnooo/Taaruf-Sakinah/releases/latest")}\""
         )
+        buildConfigField(
+            "String",
+            "PRIVACY_POLICY_URL",
+            "\"${readConfigProperty("PRIVACY_POLICY_URL", "https://tokobukusahabatnabi.web-id.id/sakinah-legal/privacy-policy.html")}\""
+        )
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "IS_PLAY_STORE_BUILD", "false")
+            buildConfigField("boolean", "ENABLE_MIDTRANS_IN_APP", "true")
+            buildConfigField(
+                "String",
+                "APP_SHARE_DOWNLOAD_URL",
+                "\"https://github.com/reeennnooo/Taaruf-Sakinah/releases/latest/download/Sakinah-latest.apk\""
+            )
+        }
+        create("playstore") {
+            dimension = "distribution"
+            buildConfigField("boolean", "IS_PLAY_STORE_BUILD", "true")
+            buildConfigField("boolean", "ENABLE_MIDTRANS_IN_APP", "false")
+            buildConfigField(
+                "String",
+                "APP_SHARE_DOWNLOAD_URL",
+                "\"https://play.google.com/store/apps/details?id=id.sakinah.taaruf\""
+            )
+        }
     }
 
     signingConfigs {

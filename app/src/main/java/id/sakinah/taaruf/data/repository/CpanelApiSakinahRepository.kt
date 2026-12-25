@@ -225,6 +225,14 @@ class CpanelApiSakinahRepository(
         apiClient.postJson("auth/change-password", body, requireAuth = true)
     }
 
+    override suspend fun deleteMyAccount(password: String) {
+        val body = buildJsonObject {
+            put("password", password)
+        }.toString()
+        apiClient.postJson("auth/delete-account", body, requireAuth = true)
+        apiClient.clearToken()
+    }
+
     override suspend fun signOut() {
         try {
             if (apiClient.hasToken()) {

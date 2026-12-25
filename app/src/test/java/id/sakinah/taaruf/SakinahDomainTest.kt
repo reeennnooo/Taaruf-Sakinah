@@ -977,4 +977,45 @@ class SakinahDomainTest {
         val revealedInMatches = repo.fetchMatches().first { it.profile.id == akhwat.id }.profile
         assertEquals("Fatimah Az-Zahra", revealedInMatches.displayName(true))
     }
+
+    @Test
+    fun demoDeleteAccount_requiresCorrectPasswordAndPurgesUser() = runBlocking {
+        val repo = DemoSakinahRepository()
+        repo.signUp(
+            SignUpInput(
+                email = "hapus.akun@contoh.id",
+                password = "password123",
+                name = "Calon Hapus",
+                gender = Gender.IKHWAN,
+                age = 26,
+                city = "Bandung"
+            )
+        )
+        assertTrue(repo.getCurrentProfile() != null)
+
+        try {
+            repo.deleteMyAccount("sandi-salah")
+            fail("Seharusnya menolak kata sandi yang salah")
+        } catch (_: IllegalArgumentException) {
+            // Diharapkan ditolak
+        }
+        assertTrue(repo.getCurrentProfile() != null)
+
+        repo.deleteMyAccount("password123")
+        assertNull(repo.getCurrentProfile())
+
+        try {
+            repo.signIn("hapus.akun@contoh.id", "password123")
+            fail("Akun yang sudah dihapus tidak boleh bisa login kembali")
+        } catch (_: IllegalArgumentException) {
+            // Diharapkan gagal masuk
+        }
+    }
+
+    @Test
+    fun whatsappShareAdText_supportsPlayStoreUrl() {
+        val playAd = SakinahConstants.buildWhatsAppShareAdText(SakinahConstants.PLAY_STORE_URL)
+        assertTrue(playAd.contains("play.google.com/store/apps/details?id=id.sakinah.taaruf"))
+        assertTrue(playAd.contains("Google Play Store"))
+    }
 }

@@ -190,7 +190,11 @@ object SakinahConstants {
     const val WA_SHARE_TARGET_GROUPS = 5
     const val WA_SHARE_BONUS_LIKES = 2
 
-    fun buildWhatsAppShareAdText(): String = buildString {
+    const val PLAY_STORE_URL =
+        "https://play.google.com/store/apps/details?id=id.sakinah.taaruf"
+
+    fun buildWhatsAppShareAdText(downloadUrl: String = DIRECT_APK_DOWNLOAD_URL): String = buildString {
+        val isPlayStore = downloadUrl.contains("play.google.com", ignoreCase = true)
         appendLine("Assalamu'alaikum warahmatullahi wabarakatuh \uD83C\uDF3F")
         appendLine()
         appendLine("Sedang berikhtiar mencari pasangan hidup dengan cara yang syar'i, aman, dan terjaga adabnya?")
@@ -198,11 +202,15 @@ object SakinahConstants {
         appendLine()
         appendLine("\u2728 Fitur unggulan Sakinah:")
         appendLine("\u2022 Biodata ta'aruf mendalam & privasi terjaga")
-        appendLine("\u2022 Foto calon dilindungi (izin khusus pemilik foto)")
+        appendLine("\u2022 Foto & nama calon dilindungi (izin khusus pemilik)")
         appendLine("\u2022 Obrolan terawasi & langsung terhubung dengan Wali untuk Nadzor")
         appendLine()
-        appendLine("\uD83D\uDCF2 Unduh langsung aplikasi Sakinah (APK resmi) di sini:")
-        appendLine(DIRECT_APK_DOWNLOAD_URL)
+        if (isPlayStore) {
+            appendLine("\uD83D\uDCF2 Unduh aplikasi Sakinah di Google Play Store:")
+        } else {
+            appendLine("\uD83D\uDCF2 Unduh langsung aplikasi Sakinah (APK resmi) di sini:")
+        }
+        appendLine(downloadUrl)
         appendLine()
         append("Semoga Allah memudahkan ikhtiar kita menuju keluarga sakinah, mawaddah, warahmah. Aamiin \uD83E\uDD32")
     }

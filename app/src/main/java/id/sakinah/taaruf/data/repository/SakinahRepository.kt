@@ -30,6 +30,8 @@ interface SakinahRepository {
     suspend fun signInDemoAccount(gender: String): Profile
     suspend fun signInDemoSuperAdmin(): Profile
     suspend fun changePassword(currentPassword: String, newPassword: String)
+    /** Menghapus akun dan seluruh data pengguna secara permanen (syarat Google Play Store). */
+    suspend fun deleteMyAccount(password: String)
     suspend fun signOut()
 
     // Status Aktivitas

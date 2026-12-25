@@ -35,8 +35,11 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupervisorAccount
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +70,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import id.sakinah.taaruf.BuildConfig
@@ -87,6 +92,7 @@ import id.sakinah.taaruf.ui.components.PhotoPreviewDialog
 import id.sakinah.taaruf.ui.components.PlanTierBadge
 import id.sakinah.taaruf.ui.components.ProfileAvatarCircle
 import id.sakinah.taaruf.ui.components.SakinahCard
+import id.sakinah.taaruf.ui.components.launchCustomTabUrl
 import id.sakinah.taaruf.ui.components.SakinahDropdownField
 import id.sakinah.taaruf.ui.components.SakinahHeroBanner
 import id.sakinah.taaruf.ui.components.VerifiedBadge
@@ -121,7 +127,11 @@ fun ProfileScreen(
     onOpenUpgrade: () -> Unit,
     onCheckForUpdate: () -> Unit,
     onShowMessage: (String) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    isDeletingAccount: Boolean = false,
+    deleteAccountError: String? = null,
+    onClearDeleteAccountError: () -> Unit = {},
+    onDeleteAccount: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -992,8 +1002,8 @@ fun ProfileScreen(
             }
         }
 
-        // Versi & Pembaruan Aplikasi (Update Tanpa Uninstall)
-        SakinahCard {
+        // Versi & Pembaruan Aplikasi (khusus distribusi APK langsung; di Play Store ditangani Google Play)
+        if (!BuildConfig.IS_PLAY_STORE_BUILD) SakinahCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1049,6 +1059,131 @@ fun ProfileScreen(
                     }
                 }
             }
+        }
+
+        // Kebijakan Privasi & Penghapusan Akun (Kepatuhan Google Play Store)
+        var showDeleteAccountDialog by remember { mutableStateOf(false) }
+        var deletePassword by remember { mutableStateOf("") }
+
+        SakinahCard {
+            Text(
+                text = "Kebijakan Privasi & Akun",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Sakinah menjaga privasi biodata, foto, dan kontak wali Anda. Anda dapat membaca Kebijakan Privasi atau menghapus akun beserta seluruh data secara permanen kapan saja.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SakinahTextMuted
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { launchCustomTabUrl(context, BuildConfig.PRIVACY_POLICY_URL) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, SakinahTeal.copy(alpha = 0.5f))
+                ) {
+                    Icon(Icons.Rounded.Policy, contentDescription = null, tint = SakinahTeal, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Kebijakan Privasi", color = SakinahTeal, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onClearDeleteAccountError()
+                        deletePassword = ""
+                        showDeleteAccountDialog = true
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f))
+                ) {
+                    Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Hapus Akun", color = DangerRed, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        if (showDeleteAccountDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    if (!isDeletingAccount) {
+                        showDeleteAccountDialog = false
+                        onClearDeleteAccountError()
+                    }
+                },
+                containerColor = SakinahSurface,
+                shape = RoundedCornerShape(22.dp),
+                title = {
+                    Text(
+                        text = "Hapus Akun Permanen?",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = DangerRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Seluruh biodata, foto profil, daftar suka/cocok, riwayat obrolan, jadwal Nadzor, dan catatan pribadi Anda akan dihapus permanen dan tidak dapat dipulihkan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SakinahTextPrimary
+                        )
+                        OutlinedTextField(
+                            value = deletePassword,
+                            onValueChange = {
+                                deletePassword = it
+                                if (deleteAccountError != null) onClearDeleteAccountError()
+                            },
+                            label = { Text("Masukkan kata sandi Anda") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            enabled = !isDeletingAccount,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (!deleteAccountError.isNullOrBlank()) {
+                            Text(
+                                text = deleteAccountError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DangerRed
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { onDeleteAccount(deletePassword) },
+                        enabled = !isDeletingAccount && deletePassword.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                    ) {
+                        if (isDeletingAccount) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Text("Ya, Hapus Permanen")
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteAccountDialog = false
+                            onClearDeleteAccountError()
+                        },
+                        enabled = !isDeletingAccount
+                    ) {
+                        Text("Batal")
+                    }
+                }
+            )
         }
 
         // Keluar Akun

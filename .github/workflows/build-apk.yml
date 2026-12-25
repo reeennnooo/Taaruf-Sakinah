@@ -1,4 +1,4 @@
-name: Build Sakinah Android APK
+name: Build Sakinah Android APK & Play Store AAB
 
 on:
   push:
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build:
-    name: Test, Build Signed APK & Publish Update Release
+    name: Test, Build Direct APK & Play Store AAB
     runs-on: ubuntu-latest
 
     steps:
@@ -70,19 +70,43 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest
+      - name: Run Unit Tests (Direct & Play Store Flavors)
+        run: ./gradlew testDirectDebugUnitTest testPlaystoreDebugUnitTest
 
-      - name: Build Consistently Signed Release & Debug APKs
+      - name: Build Direct Signed Release & Debug APKs
         env:
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
-          ./gradlew assembleRelease assembleDebug \
+          ./gradlew assembleDirectRelease assembleDirectDebug \
             -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
             -PAPP_VERSION_NAME="${APP_VERSION_NAME}"
 
-      - name: Prepare Release APK & version.json Manifest
+      - name: Build Google Play Store App Bundle (.aab)
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          PLAYSTORE_KEYSTORE_BASE64: ${{ secrets.PLAYSTORE_KEYSTORE_BASE64 }}
+          PLAYSTORE_STORE_PASSWORD: ${{ secrets.PLAYSTORE_STORE_PASSWORD }}
+          PLAYSTORE_KEY_ALIAS: ${{ secrets.PLAYSTORE_KEY_ALIAS }}
+          PLAYSTORE_KEY_PASSWORD: ${{ secrets.PLAYSTORE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${PLAYSTORE_KEYSTORE_BASE64}" ]; then
+            echo "${PLAYSTORE_KEYSTORE_BASE64}" | base64 -d > app/signing/playstore-upload.keystore
+            ./gradlew bundlePlaystoreRelease \
+              -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
+              -PAPP_VERSION_NAME="${APP_VERSION_NAME}" \
+              -PSIGNING_KEYSTORE_PATH="signing/playstore-upload.keystore" \
+              -PSIGNING_STORE_PASSWORD="${PLAYSTORE_STORE_PASSWORD}" \
+              -PSIGNING_KEY_ALIAS="${PLAYSTORE_KEY_ALIAS}" \
+              -PSIGNING_KEY_PASSWORD="${PLAYSTORE_KEY_PASSWORD}"
+          else
+            ./gradlew bundlePlaystoreRelease \
+              -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
+              -PAPP_VERSION_NAME="${APP_VERSION_NAME}"
+          fi
+
+      - name: Prepare Release APK, Play Store AAB & version.json Manifest
         id: release_files
         env:
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
@@ -91,8 +115,12 @@ jobs:
         run: |
           mkdir -p release-assets
           APK_FILE="Sakinah-v${APP_VERSION_NAME}-vc${APP_VERSION_CODE}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "release-assets/${APK_FILE}"
-          cp app/build/outputs/apk/release/app-release.apk "release-assets/Sakinah-latest.apk"
+          AAB_FILE="Sakinah-PlayStore-v${APP_VERSION_NAME}-vc${APP_VERSION_CODE}.aab"
+
+          cp app/build/outputs/apk/direct/release/app-direct-release.apk "release-assets/${APK_FILE}"
+          cp app/build/outputs/apk/direct/release/app-direct-release.apk "release-assets/Sakinah-latest.apk"
+          cp app/build/outputs/bundle/playstoreRelease/app-playstore-release.aab "release-assets/${AAB_FILE}"
+          cp app/build/outputs/bundle/playstoreRelease/app-playstore-release.aab "release-assets/Sakinah-PlayStore-latest.aab"
 
           if [ -n "${INPUT_NOTES}" ]; then
             NOTES="${INPUT_NOTES}"
@@ -121,19 +149,21 @@ jobs:
 
           cat release-assets/version.json
           echo "apk_file=${APK_FILE}" >> "$GITHUB_OUTPUT"
+          echo "aab_file=${AAB_FILE}" >> "$GITHUB_OUTPUT"
           echo "notes=${NOTES}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Sakinah APK Artifact
+      - name: Upload Sakinah APK & Play Store AAB Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sakinah-debug-apk
+          name: sakinah-release-apk-and-aab
           path: |
             release-assets/${{ steps.release_files.outputs.apk_file }}
+            release-assets/${{ steps.release_files.outputs.aab_file }}
             release-assets/version.json
-            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/direct/debug/app-direct-debug.apk
           retention-days: 30
 
-      - name: Publish GitHub Release for In-App Auto-Update
+      - name: Publish GitHub Release for In-App Auto-Update & Play Store Bundle
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -141,22 +171,28 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           APK_FILE: ${{ steps.release_files.outputs.apk_file }}
+          AAB_FILE: ${{ steps.release_files.outputs.aab_file }}
           NOTES: ${{ steps.release_files.outputs.notes }}
         run: |
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
             gh release upload "${TAG_NAME}" \
               "release-assets/${APK_FILE}" \
               "release-assets/Sakinah-latest.apk" \
+              "release-assets/${AAB_FILE}" \
+              "release-assets/Sakinah-PlayStore-latest.aab" \
               "release-assets/version.json" \
               --clobber
           else
             gh release create "${TAG_NAME}" \
               "release-assets/${APK_FILE}" \
               "release-assets/Sakinah-latest.apk" \
+              "release-assets/${AAB_FILE}" \
+              "release-assets/Sakinah-PlayStore-latest.aab" \
               "release-assets/version.json" \
               --title "Sakinah v${VERSION_NAME} (Build ${VERSION_CODE})" \
               --notes "${NOTES}
 
-          **Update Tanpa Uninstall:** APK ini ditandatangani dengan sertifikat yang konsisten sehingga dapat langsung dipasang menimpa versi sebelumnya tanpa menghapus data maupun sesi login." \
+          - **Pengguna APK Langsung (Update Tanpa Uninstall):** unduh \`${APK_FILE}\` atau perbarui langsung dari notifikasi update di dalam aplikasi.
+          - **Upload Google Play Console:** unduh berkas \`${AAB_FILE}\` (Android App Bundle bersih tanpa izin \`REQUEST_INSTALL_PACKAGES\`)." \
               --latest
           fi

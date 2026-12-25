@@ -1065,6 +1065,27 @@ class DemoSakinahRepository : SakinahRepository {
         currentUserId = null
     }
 
+    override suspend fun deleteMyAccount(password: String) {
+        delay(200)
+        val me = requireActiveProfile()
+        val credEntry = credentials.entries.firstOrNull { it.value.second == me.id }
+        if (credEntry == null || credEntry.value.first != password) {
+            throw IllegalArgumentException("Kata sandi yang Anda masukkan belum sesuai.")
+        }
+        if (me.isSuperAdmin && profiles.values.count { it.isSuperAdmin } <= 1) {
+            throw IllegalStateException("Akun Super Admin terakhir tidak dapat dihapus.")
+        }
+        credentials.remove(credEntry.key)
+        participantEmails.remove(me.id)
+        profiles.remove(me.id)
+        likes.removeAll { it.fromUserId == me.id || it.toUserId == me.id }
+        messages.removeAll { it.senderId == me.id || it.receiverId == me.id }
+        photoRequests.removeAll { it.requesterId == me.id || it.ownerId == me.id }
+        activityNotifications.removeAll { it.recipientId == me.id || it.actorId == me.id }
+        blocks.remove(me.id)
+        currentUserId = null
+    }
+
     override suspend fun touchLastActive() {
         val uid = currentUserId ?: return
         val existing = profiles[uid] ?: return

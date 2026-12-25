@@ -189,6 +189,14 @@ class SupabaseSakinahRepository(
         client.auth.signOut()
     }
 
+    override suspend fun deleteMyAccount(password: String) {
+        if (password.isBlank()) {
+            throw IllegalArgumentException("Mohon masukkan kata sandi untuk konfirmasi penghapusan akun.")
+        }
+        client.postgrest.rpc("delete_my_account")
+        runCatching { client.auth.signOut() }
+    }
+
     override suspend fun touchLastActive() {
         runCatching {
             client.postgrest.rpc("touch_last_active")

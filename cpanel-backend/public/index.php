@@ -1149,6 +1149,50 @@ try {
         respond(['ok' => true, 'message' => 'Kata sandi berhasil diperbarui.']);
     }
 
+    // ---- AUTH: HAPUS AKUN PERMANEN (WAJIB KEBIJAKAN GOOGLE PLAY STORE) ----
+    if ($route === 'auth/delete-account' && $method === 'POST') {
+        $body = readJsonBody();
+        $password = (string) ($body['password'] ?? '');
+        if ($password === '') {
+            respondError('Mohon masukkan kata sandi Anda untuk konfirmasi penghapusan akun.', 400);
+        }
+
+        $uStmt = $pdo->prepare(
+            'SELECT u.password_hash, p.role
+             FROM users u
+             INNER JOIN profiles p ON p.id = u.id
+             WHERE u.id = ?
+             LIMIT 1'
+        );
+        $uStmt->execute([$meId]);
+        $uRow = $uStmt->fetch();
+        if (!$uRow || !password_verify($password, (string) $uRow['password_hash'])) {
+            respondError('Kata sandi yang Anda masukkan belum sesuai.', 400, 'INVALID_CURRENT_PASSWORD');
+        }
+
+        if (($uRow['role'] ?? 'user') === 'super_admin') {
+            $adminCount = (int) $pdo->query("SELECT COUNT(*) FROM profiles WHERE role = 'super_admin'")->fetchColumn();
+            if ($adminCount <= 1) {
+                respondError('Akun Super Admin terakhir tidak dapat dihapus.', 400);
+            }
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('DELETE FROM sessions WHERE user_id = ?')->execute([$meId]);
+            $pdo->prepare('DELETE FROM profiles WHERE id = ?')->execute([$meId]);
+            $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$meId]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        respond(['ok' => true, 'message' => 'Akun dan seluruh data Anda telah dihapus secara permanen.']);
+    }
+
     // ---- ME: GET PROFILE ----
     if ($route === 'me' && $method === 'GET') {
         $profile = fetchProfileById($pdo, $meId, true);

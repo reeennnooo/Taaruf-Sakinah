@@ -105,6 +105,8 @@ data class SakinahUiState(
     val isAdminSaving: Boolean = false,
     val showChangePasswordDialog: Boolean = false,
     val isChangingPassword: Boolean = false,
+    val isDeletingAccount: Boolean = false,
+    val deleteAccountError: String? = null,
     val changePasswordError: String? = null,
     val adminParticipants: List<Profile> = emptyList(),
     val adminParticipantEmails: Map<String, String> = emptyMap(),
@@ -473,6 +475,42 @@ class SakinahViewModel(
 
     fun clearAuthError() {
         _uiState.update { it.copy(authError = null) }
+    }
+
+    fun clearDeleteAccountError() {
+        _uiState.update { it.copy(deleteAccountError = null) }
+    }
+
+    fun deleteMyAccount(password: String) {
+        if (_uiState.value.isDeletingAccount) return
+        if (password.isBlank()) {
+            _uiState.update { it.copy(deleteAccountError = "Mohon masukkan kata sandi Anda untuk konfirmasi.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingAccount = true, deleteAccountError = null) }
+            runCatching { repository.deleteMyAccount(password) }
+                .onSuccess {
+                    heartbeatJob?.cancel()
+                    chatObserverJob?.cancel()
+                    photoPollJob?.cancel()
+                    knownPendingIncoming = null
+                    knownOutgoingStatus = null
+                    _uiState.value = SakinahUiState(
+                        isInitializing = false,
+                        isDemoMode = repository.isDemoMode,
+                        snackbarMessage = "Akun dan seluruh data Anda telah dihapus secara permanen."
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isDeletingAccount = false,
+                            deleteAccountError = friendlyError(err, "Gagal menghapus akun. Periksa kata sandi Anda.")
+                        )
+                    }
+                }
+        }
     }
 
     fun signOut() {
@@ -1478,6 +1516,7 @@ class SakinahViewModel(
     // -------------------------------------------------------------------------
 
     fun checkForAppUpdate(isManual: Boolean = false) {
+        if (BuildConfig.IS_PLAY_STORE_BUILD) return
         val manager = updateManager ?: return
         if (_uiState.value.isCheckingUpdate) return
 

@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import id.sakinah.taaruf.BuildConfig
 import id.sakinah.taaruf.data.model.PaymentOrder
 import id.sakinah.taaruf.data.model.PlanTier
 import id.sakinah.taaruf.data.model.SakinahConstants
@@ -129,7 +130,7 @@ fun UpgradeMembershipBottomSheet(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "Pembayaran mudah & aman via Midtrans (QRIS & Virtual Account)",
+                        text = if (BuildConfig.ENABLE_MIDTRANS_IN_APP) "Pembayaran mudah & aman via Midtrans (QRIS & Virtual Account)" else "Tambah kuota suka gratis lewat berbagi WhatsApp atau paket keanggotaan",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -244,6 +245,7 @@ fun UpgradeMembershipBottomSheet(
                 onPayClick = { onSelectPlanToPay(PlanTier.VIP) }
             )
 
+            if (BuildConfig.ENABLE_MIDTRANS_IN_APP) {
             HorizontalDivider(color = SakinahRoseBorder)
 
             // Tombol Cek Status Bayar & Riwayat Pembayaran
@@ -298,6 +300,7 @@ fun UpgradeMembershipBottomSheet(
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -410,7 +413,7 @@ private fun PlanTierCard(
             }
         }
 
-        if (onPayClick != null && !isCurrent && !isAlreadyHigher) {
+        if (onPayClick != null && !isCurrent && !isAlreadyHigher && BuildConfig.ENABLE_MIDTRANS_IN_APP) {
             Spacer(modifier = Modifier.height(14.dp))
             Button(
                 onClick = onPayClick,
@@ -605,7 +608,7 @@ private fun WhatsAppShareBonusCard(
                     color = Color(0xFF14532D)
                 )
                 Text(
-                    text = "Tautan unduh langsung: ${SakinahConstants.DIRECT_APK_DOWNLOAD_URL}",
+                    text = "Tautan unduh: ${BuildConfig.APP_SHARE_DOWNLOAD_URL}",
                     style = MaterialTheme.typography.labelSmall,
                     color = SakinahTextSecondary,
                     maxLines = 2,
@@ -688,7 +691,7 @@ private fun WhatsAppShareBonusCard(
 
         Button(
             onClick = {
-                val adText = SakinahConstants.buildWhatsAppShareAdText()
+                val adText = SakinahConstants.buildWhatsAppShareAdText(BuildConfig.APP_SHARE_DOWNLOAD_URL)
                 val launched = launchWhatsAppShareIntent(context, adText)
                 if (launched) {
                     pendingShareStartMs = SystemClock.elapsedRealtime()
@@ -735,7 +738,7 @@ private fun WhatsAppShareBonusCard(
                 clipboard?.setPrimaryClip(
                     ClipData.newPlainText(
                         "Iklan Sakinah",
-                        SakinahConstants.buildWhatsAppShareAdText()
+                        SakinahConstants.buildWhatsAppShareAdText(BuildConfig.APP_SHARE_DOWNLOAD_URL)
                     )
                 )
                 Toast.makeText(

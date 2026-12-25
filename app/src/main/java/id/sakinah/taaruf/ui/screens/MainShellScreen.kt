@@ -636,7 +636,11 @@ fun SakinahRootScreen(
                             onOpenUpgrade = { viewModel.openUpgradeSheet() },
                             onCheckForUpdate = viewModel::openUpdateDialog,
                             onShowMessage = viewModel::showMessage,
-                            onSignOut = viewModel::signOut
+                            onSignOut = viewModel::signOut,
+                            isDeletingAccount = state.isDeletingAccount,
+                            deleteAccountError = state.deleteAccountError,
+                            onClearDeleteAccountError = viewModel::clearDeleteAccountError,
+                            onDeleteAccount = viewModel::deleteMyAccount
                         )
                     }
                 }
