@@ -49,12 +49,12 @@ val customKeyPassword = readRawConfigProperty("SIGNING_KEY_PASSWORD")
 
 android {
     namespace = "id.sakinah.taaruf"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "id.sakinah.taaruf"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
 
