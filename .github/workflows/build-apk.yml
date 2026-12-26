@@ -92,19 +92,31 @@ jobs:
           PLAYSTORE_KEY_PASSWORD: ${{ secrets.PLAYSTORE_KEY_PASSWORD }}
         run: |
           if [ -n "${PLAYSTORE_KEYSTORE_BASE64}" ]; then
-            printf '%s' "${PLAYSTORE_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > app/signing/playstore-upload.keystore
-            keytool -list \
+            CLEAN_STORE_PASS="$(printf '%s' "${PLAYSTORE_STORE_PASSWORD}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            CLEAN_KEY_ALIAS="$(printf '%s' "${PLAYSTORE_KEY_ALIAS}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            CLEAN_KEY_PASS="$(printf '%s' "${PLAYSTORE_KEY_PASSWORD}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+            printf '%s' "${PLAYSTORE_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > app/signing/playstore-upload.keystore
+            KS_BYTES="$(wc -c < app/signing/playstore-upload.keystore)"
+            echo "Decoded Play Store keystore size: ${KS_BYTES} bytes"
+
+            if ! KEYTOOL_OUT="$(keytool -list \
               -keystore app/signing/playstore-upload.keystore \
-              -storepass "${PLAYSTORE_STORE_PASSWORD}" \
-              -alias "${PLAYSTORE_KEY_ALIAS}" >/dev/null
-            echo "Using secret Play Store upload keystore (alias: ${PLAYSTORE_KEY_ALIAS})"
+              -storepass "${CLEAN_STORE_PASS}" \
+              -alias "${CLEAN_KEY_ALIAS}" 2>&1)"; then
+              echo "::error::Validasi keystore Play Store gagal (ukuran=${KS_BYTES} byte):"
+              echo "${KEYTOOL_OUT}"
+              rm -f app/signing/playstore-upload.keystore
+              exit 1
+            fi
+            echo "Using secret Play Store upload keystore (verified)"
             ./gradlew bundlePlaystoreRelease \
               -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
               -PAPP_VERSION_NAME="${APP_VERSION_NAME}" \
               -PSIGNING_KEYSTORE_PATH="signing/playstore-upload.keystore" \
-              -PSIGNING_STORE_PASSWORD="${PLAYSTORE_STORE_PASSWORD}" \
-              -PSIGNING_KEY_ALIAS="${PLAYSTORE_KEY_ALIAS}" \
-              -PSIGNING_KEY_PASSWORD="${PLAYSTORE_KEY_PASSWORD}"
+              -PSIGNING_STORE_PASSWORD="${CLEAN_STORE_PASS}" \
+              -PSIGNING_KEY_ALIAS="${CLEAN_KEY_ALIAS}" \
+              -PSIGNING_KEY_PASSWORD="${CLEAN_KEY_PASS}"
             rm -f app/signing/playstore-upload.keystore
           else
             echo "::warning::PLAYSTORE_KEYSTORE_BASE64 belum diisi; memakai keystore bawaan repo."
