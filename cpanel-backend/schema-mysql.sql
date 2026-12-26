@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     KEY idx_profiles_city_age (city, age),
     CONSTRAINT fk_profiles_user
         FOREIGN KEY (id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT chk_profiles_age CHECK (age >= 15 AND age <= 60)
+    CONSTRAINT chk_profiles_age CHECK (age >= 18 AND age <= 60)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------

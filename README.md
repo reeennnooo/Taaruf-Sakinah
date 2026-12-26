@@ -7,7 +7,7 @@
 ## Ringkasan Fitur
 
 1. **Autentikasi, Unggah Foto Profil & Kontak Wali (Khusus Akhwat)**
-   - Masuk & Daftar (Unggah Foto Profil untuk Ikhwan & Akhwat, Email, Kata Sandi, Nama Panggilan, Ikhwan/Akhwat, Usia 15–60, Kota Domisili) dengan tata letak modern dan ramah keyboard (`imePadding` + `BringIntoView`) agar kolom pengisian tidak pernah tertutup keyboard.
+   - Masuk & Daftar (Unggah Foto Profil untuk Ikhwan & Akhwat, Email, Kata Sandi, Nama Panggilan, Ikhwan/Akhwat, Usia 18–60, Kota Domisili) dengan tata letak modern dan ramah keyboard (`imePadding` + `BringIntoView`) agar kolom pengisian tidak pernah tertutup keyboard.
    - **Khusus Perempuan (Akhwat)**: tersedia kolom **Nomor WhatsApp Wali** & **Nama/Hubungan Wali** pada pendaftaran maupun menu Profil Saya. Nomor WA Wali dijaga ketat kerahasiaannya di server (tidak pernah tampil di daftar publik/Jelajahi) dan hanya diberikan kepada calon Ikhwan yang **Saling Cocok** setelah ia melihat foto calon dan menekan **Hubungi Wali** atau **Tentukan Waktu Nadzor**.
    - Heartbeat otomatis ke RPC `touch_last_active()` saat aplikasi dibuka dan setiap 2 menit sekali.
    - Status *"Baru saja aktif"* / *"Aktif X menit lalu"* (titik hijau jika ≤ 15 menit) atau *"Terakhir dilihat X jam/hari lalu"* tepat di bawah nama peserta.
@@ -15,7 +15,7 @@
 2. **Tab Jelajahi (Explore)**
    - Strip kuota paket aktif di bagian atas (Suka Tanpa Batas + kuota obrolan aktif) beserta tombol **Upgrade Paket**.
    - Pencarian kata kunci menyeluruh (nama, kota, profesi, minat, serta seluruh isi 4 bagian biodata & tanya-jawab).
-   - Filter dropdown **47 kota besar di Indonesia** (Ambon hingga Yogyakarta + Semua Kota), rentang usia **15–60 tahun** (auto-sinkron agar Usia Minimal tidak melebihi Usia Maksimal), serta urutan (*Aktivitas Terbaru*, *Paling Cocok*, *Terbaru Daftar*).
+   - Filter dropdown **47 kota besar di Indonesia** (Ambon hingga Yogyakarta + Semua Kota), rentang usia **18–60 tahun** (auto-sinkron agar Usia Minimal tidak melebihi Usia Maksimal), serta urutan (*Aktivitas Terbaru*, *Paling Cocok*, *Terbaru Daftar*).
    - Penyaringan lawan jenis otomatis, tampilan foto profil (dapat diperbesar), lencana **Terverifikasi**, persentase kecocokan, 4 bagian biodata terstruktur yang dapat dilipat/dibuka (diawali *Ciri Fisik & Karakter Diri*), tombol **Lewati**, **Kembali (Undo)**, **Suka (tanpa batas)**, serta moderasi **Laporkan** & **Blokir**.
 
 3. **Tab Cocok, Tab Chat Real-Time, Panel Foto & Nadzor Wali, Moderasi Anti-Kontak & Catatan Pribadi**

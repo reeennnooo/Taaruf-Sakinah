@@ -651,7 +651,7 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SakinahDropdownField(
-                    label = "Usia (15–60)",
+                    label = "Usia (${SakinahConstants.MIN_AGE}–${SakinahConstants.MAX_AGE})",
                     selectedValue = "$age tahun",
                     options = ageOptions,
                     onSelected = { label -> age = label.substringBefore(" ").toIntOrNull() ?: age },

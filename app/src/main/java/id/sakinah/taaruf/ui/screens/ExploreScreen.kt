@@ -205,7 +205,7 @@ fun ExploreScreen(
             )
         }
 
-        // 3. Panel Filter Kota (47 kota), Rentang Usia (15-60 auto-sinkron), & Urutan
+        // 3. Panel Filter Kota (47 kota), Rentang Usia (18-60 auto-sinkron), & Urutan
         AnimatedVisibility(visible = showFilters) {
             SakinahCard(contentPadding = PaddingValues(14.dp)) {
                 Row(
@@ -234,9 +234,9 @@ fun ExploreScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Rentang Usia 15-60 tahun dengan auto-sinkron Min <= Maks
+                // Rentang Usia 18-60 tahun dengan auto-sinkron Min <= Maks
                 Text(
-                    text = "Rentang Usia (15–60 tahun)",
+                    text = "Rentang Usia (${SakinahConstants.MIN_AGE}–${SakinahConstants.MAX_AGE} tahun)",
                     style = MaterialTheme.typography.labelMedium,
                     color = SakinahTextSecondary
                 )

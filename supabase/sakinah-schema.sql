@@ -16,7 +16,7 @@ create table if not exists public.profiles (
     name text not null check (char_length(trim(name)) >= 2 and char_length(name) <= 80),
     role text not null default 'user' check (role in ('user', 'super_admin')),
     gender text not null check (gender in ('ikhwan', 'akhwat')),
-    age integer not null check (age >= 15 and age <= 60),
+    age integer not null check (age >= 18 and age <= 60),
     city text not null check (char_length(trim(city)) >= 2),
     job text not null default '',
     bio text not null default '',

@@ -930,8 +930,8 @@ try {
         if (!in_array($gender, ['ikhwan', 'akhwat'], true)) {
             respondError('Jenis kelamin harus ikhwan atau akhwat.', 400);
         }
-        if ($age < 15 || $age > 60) {
-            respondError('Usia peserta harus antara 15 hingga 60 tahun.', 400);
+        if ($age < 18 || $age > 60) {
+            respondError('Usia peserta harus antara 18 hingga 60 tahun (khusus dewasa 18+).', 400);
         }
         if (mb_strlen($city) < 2) {
             respondError('Mohon pilih kota domisili.', 400);
@@ -1243,8 +1243,8 @@ try {
         if (mb_strlen($name) < 2 || mb_strlen($name) > 80) {
             respondError('Nama panggilan harus terdiri dari 2 hingga 80 karakter.', 400);
         }
-        if ($age < 15 || $age > 60) {
-            respondError('Usia peserta harus antara 15 hingga 60 tahun.', 400);
+        if ($age < 18 || $age > 60) {
+            respondError('Usia peserta harus antara 18 hingga 60 tahun (khusus dewasa 18+).', 400);
         }
         if (mb_strlen($city) < 2) {
             respondError('Kota domisili tidak valid.', 400);
