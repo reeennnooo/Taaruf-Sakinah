@@ -94,7 +94,7 @@ jobs:
           if [ -n "${PLAYSTORE_KEYSTORE_BASE64}" ]; then
             CLEAN_STORE_PASS="$(printf '%s' "${PLAYSTORE_STORE_PASSWORD}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             CLEAN_KEY_ALIAS="$(printf '%s' "${PLAYSTORE_KEY_ALIAS}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            CLEAN_KEY_PASS="$(printf '%s' "${PLAYSTORE_KEY_PASSWORD}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            RAW_KEY_PASS="$(printf '%s' "${PLAYSTORE_KEY_PASSWORD}" | tr -d '\r\n')"
 
             printf '%s' "${PLAYSTORE_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > app/signing/playstore-upload.keystore
             KS_BYTES="$(wc -c < app/signing/playstore-upload.keystore)"
@@ -109,6 +109,18 @@ jobs:
               rm -f app/signing/playstore-upload.keystore
               exit 1
             fi
+
+            if [ -z "${RAW_KEY_PASS}" ] || printf '%s' "${RAW_KEY_PASS}" | LC_ALL=C grep -q '[^[:print:]]'; then
+              echo "::notice::PLAYSTORE_KEY_PASSWORD kosong/non-ASCII; memakai store password PKCS12 yang terverifikasi."
+              CLEAN_KEY_PASS="${CLEAN_STORE_PASS}"
+            else
+              CLEAN_KEY_PASS="$(printf '%s' "${RAW_KEY_PASS}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              if printf '%s' "${KEYTOOL_OUT}" | grep -qi 'PKCS12' && [ "${CLEAN_KEY_PASS}" != "${CLEAN_STORE_PASS}" ]; then
+                echo "::notice::Keystore PKCS12 memakai password kunci sama dengan store password; menyesuaikan otomatis."
+                CLEAN_KEY_PASS="${CLEAN_STORE_PASS}"
+              fi
+            fi
+
             echo "Using secret Play Store upload keystore (verified)"
             ./gradlew bundlePlaystoreRelease \
               -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
