@@ -441,20 +441,66 @@ function loadConfig(): array {
 }
 
 function connectDb(array $config): PDO {
-    $host = (string) ($config['db_host'] ?? '127.0.0.1');
+    $host = trim((string) ($config['db_host'] ?? '127.0.0.1'));
     $port = (int) ($config['db_port'] ?? 3306);
     $name = (string) ($config['db_name'] ?? '');
     $user = (string) ($config['db_user'] ?? '');
     $pass = (string) ($config['db_pass'] ?? '');
+    $customSocket = trim((string) ($config['db_socket'] ?? ''));
 
-    $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, $name);
-    $pdo = new PDO($dsn, $user, $pass, [
+    $options = [
         PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES   => false,
-    ]);
-    $pdo->exec("SET time_zone = '+00:00'");
-    return $pdo;
+        PDO::ATTR_TIMEOUT            => 8,
+    ];
+
+    $dsns = [];
+    if ($customSocket !== '') {
+        $dsns[] = sprintf('mysql:unix_socket=%s;dbname=%s;charset=utf8mb4', $customSocket, $name);
+    }
+    if ($host !== '') {
+        $dsns[] = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, $name);
+    }
+
+    // Fallback otomatis untuk hosting cPanel/CloudLinux/LiteSpeed bila TCP 127.0.0.1 atau default socket gagal (errno 2002)
+    $socketCandidates = [
+        (string) ini_get('pdo_mysql.default_socket'),
+        (string) ini_get('mysqli.default_socket'),
+        '/var/lib/mysql/mysql.sock',
+        '/tmp/mysql.sock',
+        '/run/mysqld/mysqld.sock',
+        '/var/run/mysqld/mysqld.sock',
+    ];
+    foreach (array_unique(array_filter($socketCandidates)) as $sock) {
+        if (@file_exists($sock)) {
+            $dsns[] = sprintf('mysql:unix_socket=%s;dbname=%s;charset=utf8mb4', $sock, $name);
+        }
+    }
+    if ($host !== 'localhost') {
+        $dsns[] = sprintf('mysql:host=localhost;dbname=%s;charset=utf8mb4', $name);
+    }
+    if ($host !== '127.0.0.1') {
+        $dsns[] = sprintf('mysql:host=127.0.0.1;port=%d;dbname=%s;charset=utf8mb4', $port, $name);
+    }
+
+    $lastException = null;
+    foreach (array_unique($dsns) as $dsn) {
+        try {
+            $pdo = new PDO($dsn, $user, $pass, $options);
+            $pdo->exec("SET time_zone = '+00:00'");
+            return $pdo;
+        } catch (PDOException $e) {
+            $lastException = $e;
+            $errno = (int) ($e->errorInfo[1] ?? 0);
+            // Hanya lanjut fallback jika error koneksi jaringan/socket (2002/2003/2005/2006)
+            if (!in_array($errno, [2002, 2003, 2005, 2006], true)) {
+                throw $e;
+            }
+        }
+    }
+
+    throw $lastException ?? new PDOException('Tidak dapat terhubung ke database.');
 }
 
 // -----------------------------------------------------------------------------
@@ -2631,12 +2677,18 @@ try {
 } catch (PDOException $e) {
     error_log('Sakinah API DB error [' . $dbStage . ']: ' . $e->getMessage());
     if ($route === '' || $route === 'health') {
+        $foundSockets = array_values(array_filter(
+            ['/var/lib/mysql/mysql.sock', '/tmp/mysql.sock', '/run/mysqld/mysqld.sock', '/var/run/mysqld/mysqld.sock'],
+            static fn(string $p): bool => @file_exists($p)
+        ));
         respond([
-            'error'       => 'Terjadi kendala koneksi database pada server.',
-            'code'        => 'DB_ERROR',
-            'db_stage'    => $dbStage,
-            'sqlstate'    => (string) ($e->errorInfo[0] ?? $e->getCode()),
-            'mysql_errno' => (int) ($e->errorInfo[1] ?? 0),
+            'error'         => 'Terjadi kendala koneksi database pada server.',
+            'code'          => 'DB_ERROR',
+            'db_stage'      => $dbStage,
+            'sqlstate'      => (string) ($e->errorInfo[0] ?? $e->getCode()),
+            'mysql_errno'   => (int) ($e->errorInfo[1] ?? 0),
+            'db_host_cfg'   => isset($config['db_host']) ? (string) $config['db_host'] : '',
+            'sockets_found' => $foundSockets,
         ], 500);
     }
     respondError('Terjadi kendala koneksi database pada server.', 500, 'DB_ERROR');
