@@ -17,6 +17,5 @@ CREATE TABLE IF NOT EXISTS photo_access_requests (
     CONSTRAINT fk_photo_access_requester
         FOREIGN KEY (requester_id) REFERENCES profiles (id) ON DELETE CASCADE,
     CONSTRAINT fk_photo_access_owner
-        FOREIGN KEY (owner_id) REFERENCES profiles (id) ON DELETE CASCADE,
-    CONSTRAINT chk_photo_access_no_self CHECK (requester_id <> owner_id)
+        FOREIGN KEY (owner_id) REFERENCES profiles (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

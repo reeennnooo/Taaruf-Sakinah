@@ -461,24 +461,41 @@ function connectDb(array $config): PDO {
 // 2B. AUTO-MIGRASI SKEMA DATABASE (IDEMPOTEN & BERBASIS VERSI)
 // -----------------------------------------------------------------------------
 
-const SCHEMA_VERSION = '2026_12_25_006_activity_notifications';
+const SCHEMA_VERSION = '2026_12_30_007_mysql8_compat_migrations';
 
-function getSchemaMigrations(): array {
+function detectProfilesTableCollation(PDO $pdo): string {
+    try {
+        $val = $pdo->query(
+            "SELECT TABLE_COLLATION FROM INFORMATION_SCHEMA.TABLES
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'profiles'
+             LIMIT 1"
+        )->fetchColumn();
+        if (is_string($val) && preg_match('/^[a-zA-Z0-9_]+$/', $val) === 1) {
+            return $val;
+        }
+    } catch (Throwable $e) {
+        // Fallback ke utf8mb4_unicode_ci
+    }
+    return 'utf8mb4_unicode_ci';
+}
+
+function getSchemaMigrations(string $collation = 'utf8mb4_unicode_ci'): array {
+    $charset = explode('_', $collation)[0] ?: 'utf8mb4';
     return [
         '2026_12_23_001_super_admin' => [
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS role ENUM('user', 'super_admin') NOT NULL DEFAULT 'user' AFTER name",
+            "ALTER TABLE profiles ADD COLUMN role ENUM('user', 'super_admin') NOT NULL DEFAULT 'user'",
         ],
         '2026_12_23_002_chat_tiers_moderation' => [
             "ALTER TABLE profiles MODIFY COLUMN plan_tier ENUM('free', 'member_50', 'member_100', 'member', 'vip') NOT NULL DEFAULT 'free'",
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS chat_warning_count TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER plan_tier",
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_chat_blocked TINYINT(1) NOT NULL DEFAULT 0 AFTER chat_warning_count",
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS chat_blocked_reason VARCHAR(255) NOT NULL DEFAULT '' AFTER is_chat_blocked",
+            "ALTER TABLE profiles ADD COLUMN chat_warning_count TINYINT UNSIGNED NOT NULL DEFAULT 0",
+            "ALTER TABLE profiles ADD COLUMN is_chat_blocked TINYINT(1) NOT NULL DEFAULT 0",
+            "ALTER TABLE profiles ADD COLUMN chat_blocked_reason VARCHAR(255) NOT NULL DEFAULT ''",
             "ALTER TABLE payment_orders MODIFY COLUMN target_tier ENUM('member_50', 'member_100', 'member', 'vip') NOT NULL",
         ],
         '2026_12_23_003_photo_wali_nadzor' => [
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS photo_url MEDIUMTEXT NULL AFTER chat_blocked_reason",
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS wali_name VARCHAR(100) NOT NULL DEFAULT '' AFTER photo_url",
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS wali_whatsapp VARCHAR(30) NOT NULL DEFAULT '' AFTER wali_name",
+            "ALTER TABLE profiles ADD COLUMN photo_url MEDIUMTEXT NULL",
+            "ALTER TABLE profiles ADD COLUMN wali_name VARCHAR(100) NOT NULL DEFAULT ''",
+            "ALTER TABLE profiles ADD COLUMN wali_whatsapp VARCHAR(30) NOT NULL DEFAULT ''",
             "CREATE TABLE IF NOT EXISTS nadzor_requests (
                 id CHAR(36) NOT NULL,
                 ikhwan_id CHAR(36) NOT NULL,
@@ -499,9 +516,8 @@ function getSchemaMigrations(): array {
                 CONSTRAINT fk_nadzor_ikhwan
                     FOREIGN KEY (ikhwan_id) REFERENCES profiles (id) ON DELETE CASCADE,
                 CONSTRAINT fk_nadzor_akhwat
-                    FOREIGN KEY (akhwat_id) REFERENCES profiles (id) ON DELETE CASCADE,
-                CONSTRAINT chk_nadzor_no_self CHECK (ikhwan_id <> akhwat_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+                    FOREIGN KEY (akhwat_id) REFERENCES profiles (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET={$charset} COLLATE={$collation}",
         ],
         '2026_12_24_004_photo_access_requests' => [
             "CREATE TABLE IF NOT EXISTS photo_access_requests (
@@ -517,13 +533,12 @@ function getSchemaMigrations(): array {
                 CONSTRAINT fk_photo_access_requester
                     FOREIGN KEY (requester_id) REFERENCES profiles (id) ON DELETE CASCADE,
                 CONSTRAINT fk_photo_access_owner
-                    FOREIGN KEY (owner_id) REFERENCES profiles (id) ON DELETE CASCADE,
-                CONSTRAINT chk_photo_access_no_self CHECK (requester_id <> owner_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+                    FOREIGN KEY (owner_id) REFERENCES profiles (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET={$charset} COLLATE={$collation}",
         ],
         '2026_12_24_005_like_quotas_wa_share_bonus' => [
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bonus_like_quota INT UNSIGNED NOT NULL DEFAULT 0 AFTER plan_tier",
-            "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS wa_share_progress TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER bonus_like_quota",
+            "ALTER TABLE profiles ADD COLUMN bonus_like_quota INT UNSIGNED NOT NULL DEFAULT 0",
+            "ALTER TABLE profiles ADD COLUMN wa_share_progress TINYINT UNSIGNED NOT NULL DEFAULT 0",
         ],
         '2026_12_25_006_activity_notifications' => [
             "CREATE TABLE IF NOT EXISTS activity_notifications (
@@ -542,9 +557,17 @@ function getSchemaMigrations(): array {
                     FOREIGN KEY (recipient_id) REFERENCES profiles (id) ON DELETE CASCADE,
                 CONSTRAINT fk_notif_actor
                     FOREIGN KEY (actor_id) REFERENCES profiles (id) ON DELETE SET NULL
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            ) ENGINE=InnoDB DEFAULT CHARSET={$charset} COLLATE={$collation}",
+        ],
+        '2026_12_30_007_mysql8_compat_migrations' => [
+            "ALTER TABLE profiles ADD COLUMN bonus_like_quota INT UNSIGNED NOT NULL DEFAULT 0",
+            "ALTER TABLE profiles ADD COLUMN wa_share_progress TINYINT UNSIGNED NOT NULL DEFAULT 0",
         ],
     ];
+}
+
+function stripForeignKeyClauses(string $sql): string {
+    return preg_replace('/,\s*CONSTRAINT\s+[a-zA-Z0-9_]+\s+FOREIGN\s+KEY\s*\([^)]+\)\s+REFERENCES\s+[^,)]+\([^)]+\)(?:\s+ON\s+(?:DELETE|UPDATE)\s+(?:CASCADE|SET NULL|RESTRICT|NO ACTION))*/i', '', $sql) ?? $sql;
 }
 
 function ensureSchemaMigrations(PDO $pdo, array $config): void {
@@ -558,12 +581,15 @@ function ensureSchemaMigrations(PDO $pdo, array $config): void {
         }
     }
 
+    $collation = detectProfilesTableCollation($pdo);
+    $charset = explode('_', $collation)[0] ?: 'utf8mb4';
+
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version VARCHAR(100) NOT NULL,
             applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (version)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ) ENGINE=InnoDB DEFAULT CHARSET={$charset} COLLATE={$collation}
     ");
 
     $applied = [];
@@ -575,7 +601,7 @@ function ensureSchemaMigrations(PDO $pdo, array $config): void {
     }
 
     $insertStmt = $pdo->prepare('INSERT IGNORE INTO schema_migrations (version, applied_at) VALUES (?, UTC_TIMESTAMP())');
-    foreach (getSchemaMigrations() as $version => $statements) {
+    foreach (getSchemaMigrations($collation) as $version => $statements) {
         if (isset($applied[$version])) {
             continue;
         }
@@ -584,10 +610,17 @@ function ensureSchemaMigrations(PDO $pdo, array $config): void {
                 $pdo->exec($sql);
             } catch (PDOException $e) {
                 $errCode = (int) ($e->errorInfo[1] ?? 0);
-                // 1060 = Duplicate column name, 1050 = Table already exists, 1061 = Duplicate key name
-                if (!in_array($errCode, [1050, 1060, 1061], true)) {
-                    throw $e;
+                // 1060 = Duplicate column, 1050 = Table exists, 1061 = Duplicate key
+                if (in_array($errCode, [1050, 1060, 1061], true)) {
+                    continue;
                 }
+                // Jika FK gagal karena perbedaan engine/kolasi/indeks di hosting lama (1005/1215/1824/3780/3823), ulangi tanpa FK
+                if (in_array($errCode, [1005, 1215, 1824, 3780, 3823], true) && stripos($sql, 'CREATE TABLE') !== false) {
+                    $fallbackSql = stripForeignKeyClauses($sql);
+                    $pdo->exec($fallbackSql);
+                    continue;
+                }
+                throw $e;
             }
         }
         $insertStmt->execute([$version]);
@@ -879,18 +912,22 @@ function curlJsonRequest(string $method, string $url, array $headers, ?array $bo
 // 4. ROUTER UTAMA
 // -----------------------------------------------------------------------------
 
+$dbStage = 'config';
+$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+$route = trim((string) ($_GET['route'] ?? ''), '/');
+if ($route === '') {
+    $pathInfo = (string) ($_SERVER['PATH_INFO'] ?? '');
+    $route = trim($pathInfo, '/');
+}
+
 try {
     $config = loadConfig();
+    $dbStage = 'connect';
     $pdo = connectDb($config);
+    $dbStage = 'migrate';
     ensureSchemaMigrations($pdo, $config);
+    $dbStage = 'query';
 
-    $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-    $route = trim((string) ($_GET['route'] ?? ''), '/');
-    if ($route === '') {
-        // Fallback jika memakai PATH_INFO
-        $pathInfo = (string) ($_SERVER['PATH_INFO'] ?? '');
-        $route = trim($pathInfo, '/');
-    }
 
     // ---- HEALTH CHECK ----
     if ($route === '' || $route === 'health') {
@@ -2592,7 +2629,16 @@ try {
 
     respondError('Endpoint tidak ditemukan.', 404, 'NOT_FOUND');
 } catch (PDOException $e) {
-    error_log('Sakinah API DB error: ' . $e->getMessage());
+    error_log('Sakinah API DB error [' . $dbStage . ']: ' . $e->getMessage());
+    if ($route === '' || $route === 'health') {
+        respond([
+            'error'       => 'Terjadi kendala koneksi database pada server.',
+            'code'        => 'DB_ERROR',
+            'db_stage'    => $dbStage,
+            'sqlstate'    => (string) ($e->errorInfo[0] ?? $e->getCode()),
+            'mysql_errno' => (int) ($e->errorInfo[1] ?? 0),
+        ], 500);
+    }
     respondError('Terjadi kendala koneksi database pada server.', 500, 'DB_ERROR');
 } catch (Throwable $e) {
     error_log('Sakinah API error: ' . $e->getMessage());
